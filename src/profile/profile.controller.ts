@@ -1,8 +1,10 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
+  Header,
   Patch,
   Req,
   UseGuards,
@@ -20,6 +22,11 @@ import { UpdateCompanyDto } from './dto/update-company.dto';
 import { UpdateModeDto } from './dto/update-mode.dto';
 import { UpdatePlanDto } from './dto/update-plan.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
+import { ProfilePixService } from './profile-pix.service';
+import {
+  PixSettingsRevisionDto,
+  UpdatePixSettingsDto,
+} from './dto/update-pix-settings.dto';
 import { ProfileService } from './profile.service';
 import { BillingExempt } from '../billing/billing-exempt.decorator';
 
@@ -28,7 +35,10 @@ import { BillingExempt } from '../billing/billing-exempt.decorator';
 @UseGuards(JwtAuthGuard, RolesGuard, PreviewMutationGuard)
 @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
 export class ProfileController {
-  constructor(private readonly profileService: ProfileService) {}
+  constructor(
+    private readonly profileService: ProfileService,
+    private readonly pixService: ProfilePixService,
+  ) {}
 
   @Get('me')
   getMe(@Req() req: Request) {
@@ -79,6 +89,39 @@ export class ProfileController {
     );
   }
 
+  @Get('pix')
+  @Header('Cache-Control', 'no-store')
+  @Roles(Role.Admin)
+  getPix(
+    @Req() req: Request,
+    @Headers('x-nextstock-branch-id') branchId?: string,
+    @Headers('x-nextstock-dev-context') mode?: string,
+  ) {
+    return this.pixService.get(req.user, branchId, mode);
+  }
+
+  @Patch('pix')
+  @Roles(Role.Admin)
+  savePix(
+    @Req() req: Request,
+    @Body() dto: UpdatePixSettingsDto,
+    @Headers('x-nextstock-branch-id') branchId?: string,
+    @Headers('x-nextstock-dev-context') mode?: string,
+  ) {
+    return this.pixService.save(req.user, dto, branchId, mode);
+  }
+
+  @Delete('pix')
+  @Roles(Role.Admin)
+  deletePix(
+    @Req() req: Request,
+    @Body() dto: PixSettingsRevisionDto,
+    @Headers('x-nextstock-branch-id') branchId?: string,
+    @Headers('x-nextstock-dev-context') mode?: string,
+  ) {
+    return this.pixService.remove(req.user, dto, branchId, mode);
+  }
+
   @Get('plans')
   listPlans() {
     return this.profileService.listPlans();
@@ -119,7 +162,11 @@ export class ProfileController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.profileService.getMode(req.user, selectedBranchId, devContextMode);
+    return this.profileService.getMode(
+      req.user,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
   @Patch('mode')

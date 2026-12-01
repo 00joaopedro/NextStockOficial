@@ -48,6 +48,35 @@
             <div class="actions"><button id="saveProfileBtn">Salvar perfil</button><button id="saveCompanyBtn">Salvar empresa</button></div>
           </section>
 
+          <section class="card" id="pixSettingsPanel" hidden aria-labelledby="pixSettingsTitle">
+            <h2 id="pixSettingsTitle">Recebimento por Pix</h2>
+            <p class="helper" id="pixBranchLabel"></p>
+            <p id="pixSettingsStatus" role="status" aria-live="polite">Carregando chave Pix...</p>
+            <p id="pixSettingsSummary" class="helper"></p>
+            <div class="actions">
+              <button id="editPixSettingsBtn" type="button" disabled>Cadastrar chave Pix</button>
+              <button id="deletePixSettingsBtn" type="button" class="danger" disabled>Excluir chave Pix</button>
+              <button id="reloadPixSettingsBtn" type="button">Atualizar</button>
+            </div>
+            <form id="pixSettingsForm" hidden>
+              <div class="form-grid">
+                <label>Tipo de chave<select id="pixKeyType" required>
+                  <option value="CPF">CPF</option><option value="CNPJ">CNPJ</option>
+                  <option value="EMAIL">E-mail</option><option value="PHONE">Telefone</option>
+                  <option value="RANDOM">Chave aleatória</option>
+                </select></label>
+                <label>Chave Pix<input id="pixKey" maxlength="254" required autocomplete="off" spellcheck="false"></label>
+                <label>Nome do recebedor<input id="pixReceiverName" maxlength="25" required autocomplete="off"></label>
+                <label>Cidade do recebedor<input id="pixReceiverCity" maxlength="15" required autocomplete="off"></label>
+              </div>
+              <p class="helper">Confira a chave no aplicativo do seu banco. Para telefone, informe +, código do país, DDD e número.</p>
+              <div class="actions">
+                <button id="savePixSettingsBtn" type="submit" disabled>Salvar chave Pix</button>
+                <button id="cancelPixSettingsBtn" type="button">Cancelar edição</button>
+              </div>
+            </form>
+          </section>
+
           <section class="card">
             <h2>Assinatura NextStock</h2>
             <div id="subscriptionBox" class="subscription">
@@ -122,7 +151,7 @@
     </main>
   </div>
   <script src="./dist/session-state.js"></script>
-  <script src="./Js/perfil.js" defer></script>
+  <script src="./Js/perfil.js?v=99685e387f" defer></script>
   <script type="module" src="./dist/sidebar.js"></script>
 </body>
 </html>

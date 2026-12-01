@@ -1039,6 +1039,7 @@ model Branch {
   devWorkspaces     DevWorkspace[]
   partnerReferrals  PartnerReferral[]
   storedFiles       StoredFile[]
+  pixSettings       BranchPixSettings?
   storefront        Storefront?
   userProvisionings UserProvisioning[]
   createdAt         DateTime              @default(now()) @map("created_at")
@@ -2800,4 +2801,29 @@ model BillingUsageCycle {
   @@unique([tenantId, invoiceId])
   @@index([tenantId, periodEnd])
   @@map("billing_usage_cycles")
+}
+
+enum PixKeyType {
+  CPF
+  CNPJ
+  EMAIL
+  PHONE
+  RANDOM
+}
+
+model BranchPixSettings {
+  branchId     String     @id @map("branch_id") @db.Uuid
+  tenantId     String     @map("tenant_id") @db.Uuid
+  keyType      PixKeyType @map("key_type")
+  key          String     @db.VarChar(77)
+  receiverName String     @map("receiver_name") @db.VarChar(25)
+  receiverCity String     @map("receiver_city") @db.VarChar(15)
+  revision     String     @default(uuid()) @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  branch       Branch     @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@unique([branchId, tenantId])
+  @@map("branch_pix_settings")
 }

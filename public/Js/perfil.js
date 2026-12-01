@@ -1,6 +1,8 @@
 (function () {
   const state = {
     user: null,
+    pix: null,
+    pixLoaded: false,
     selectedBranch: null,
     canManage: false,
     preview: false,
@@ -38,6 +40,11 @@
     productionTestRefundPanel: $("productionTestRefundPanel"), productionTestRefundBtn: $("productionTestRefundBtn"), productionTestRefundDescription: $("productionTestRefundDescription"),
     productionTestRefundDiagnosticAccessPanel: $("productionTestRefundDiagnosticAccessPanel"),
     productionTestRefundDiagnosticBtn: $("productionTestRefundDiagnosticBtn"), productionTestRefundDiagnosticPanel: $("productionTestRefundDiagnosticPanel"), productionTestRefundDiagnosticOutput: $("productionTestRefundDiagnosticOutput"), copyProductionTestRefundDiagnosticBtn: $("copyProductionTestRefundDiagnosticBtn"),
+    pixPanel: $("pixSettingsPanel"), pixStatus: $("pixSettingsStatus"), pixSummary: $("pixSettingsSummary"),
+    pixForm: $("pixSettingsForm"), pixType: $("pixKeyType"), pixKey: $("pixKey"),
+    pixName: $("pixReceiverName"), pixCity: $("pixReceiverCity"),
+    pixEdit: $("editPixSettingsBtn"), pixSave: $("savePixSettingsBtn"), pixDelete: $("deletePixSettingsBtn"),
+    pixReload: $("reloadPixSettingsBtn"), pixCancel: $("cancelPixSettingsBtn"),
     cancellationPanel: $("subscriptionCancellationPanel"), cancellationTitle: $("subscriptionCancellationTitle"),
     cancellationDescription: $("subscriptionCancellationDescription"), cancelSubscription: $("cancelSubscriptionBtn"),
   };
@@ -161,6 +168,12 @@
   function busy(value) { state.busy = value; permissions(); }
   function permissions() {
     const blocked = state.busy || state.preview;
+    el.pixPanel.hidden = !state.canManage;
+    const pixBlocked = blocked || !state.canManage || !state.pixLoaded;
+    [el.pixType, el.pixKey, el.pixName, el.pixCity, el.pixSave, el.pixEdit].forEach((control) => { control.disabled = pixBlocked; });
+    el.pixDelete.disabled = pixBlocked || !state.pix;
+    el.pixReload.disabled = state.busy || !state.canManage;
+    el.pixCancel.disabled = state.busy;
     el.saveProfile.disabled = blocked;
     el.saveCompany.disabled = blocked || !state.canManage;
     el.addMachine.disabled = blocked || !state.canManage;
@@ -202,6 +215,80 @@
     el.email.value = data.company?.email || "";
     el.contact.value = data.company?.contato || "";
   }
+  function renderPixSettings() {
+    const pix = state.pix;
+    el.pixForm.hidden = true;
+    el.pixEdit.textContent = pix ? "Editar chave Pix" : "Cadastrar chave Pix";
+    el.pixType.value = pix?.keyType || "CPF";
+    el.pixKey.value = pix?.key || "";
+    el.pixName.value = pix?.receiverName || "";
+    el.pixCity.value = pix?.receiverCity || "";
+    el.pixSummary.textContent = pix ? `${pix.key} · ${pix.receiverName} · ${pix.receiverCity}` : "";
+    $("pixBranchLabel").textContent = `Uma chave por filial. Filial atual: ${state.selectedBranch?.name || "selecionada"}.`;
+    el.pixStatus.textContent = pix ? "Chave Pix cadastrada." : "Nenhuma chave Pix cadastrada.";
+    permissions();
+  }
+
+  async function loadPixSettings() {
+    if (!state.canManage) return;
+    state.pixLoaded = false;
+    permissions();
+    try {
+      const data = await api("/api/profile/pix");
+      state.pix = data.pix;
+      state.pixLoaded = true;
+      renderPixSettings();
+    } catch (error) {
+      el.pixForm.hidden = true;
+      el.pixSummary.textContent = "";
+      el.pixStatus.textContent = "Não foi possível carregar a chave Pix. Clique em Atualizar para tentar novamente.";
+      throw error;
+    }
+  }
+
+  async function savePixSettings(event) {
+    event.preventDefault();
+    if (state.busy || !state.pixLoaded || state.preview || !state.canManage) return;
+    busy(true);
+    try {
+      const data = await api("/api/profile/pix", {
+        method: "PATCH",
+        body: JSON.stringify({
+          keyType: el.pixType.value, key: el.pixKey.value.trim(),
+          receiverName: clean(el.pixName.value), receiverCity: clean(el.pixCity.value),
+          revision: state.pix?.revision || null,
+        }),
+      });
+      state.pix = data.pix;
+      renderPixSettings();
+      message("Chave Pix salva.", "success");
+    } catch (error) {
+      if (error.status === 409) await loadPixSettings();
+      message(error.message, "error");
+      el.pixStatus.textContent = error.message;
+    } finally {
+      busy(false);
+    }
+  }
+
+  async function deletePixSettings() {
+    if (state.busy || !state.pixLoaded || !state.pix || state.preview || !state.canManage) return;
+    if (!confirm("Excluir a chave Pix desta filial?")) return;
+    busy(true);
+    try {
+      await api("/api/profile/pix", { method: "DELETE", body: JSON.stringify({ revision: state.pix.revision }) });
+      state.pix = null;
+      renderPixSettings();
+      message("Chave Pix excluída.", "success");
+    } catch (error) {
+      if (error.status === 409) await loadPixSettings();
+      message(error.message, "error");
+      el.pixStatus.textContent = error.message;
+    } finally {
+      busy(false);
+    }
+  }
+
   async function loadProductionTestCapability() {
     if (!el.productionTestPanel) return;
     const data = await api("/api/billing/production-test-capability");
@@ -642,6 +729,15 @@
   async function savePaymentRoute() { busy(true); try { await api("/api/payments/routing",{method:"POST",body:JSON.stringify({method:el.routeMethod.value,context:el.routeContext.value,connectionId:el.routeConnection.value})});await loadPaymentConfiguration();message("Preferência de processamento salva.","success"); } finally { busy(false); } }
 
   function run(action) { return () => action().catch((error) => { message(error.message, "error"); busy(false); }); }
+  el.pixEdit.addEventListener("click", () => {
+    if (state.busy || state.preview || !state.canManage || !state.pixLoaded) return;
+    el.pixForm.hidden = false;
+    el.pixKey.focus();
+  });
+  el.pixCancel.addEventListener("click", renderPixSettings);
+  el.pixForm.addEventListener("submit", (event) => { savePixSettings(event).catch((error) => message(error.message, "error")); });
+  el.pixDelete.addEventListener("click", run(deletePixSettings));
+  el.pixReload.addEventListener("click", run(loadPixSettings));
   el.saveProfile.addEventListener("click", run(saveProfile)); el.saveCompany.addEventListener("click", run(saveCompany));
   el.addMachine.addEventListener("click", clearMachine); el.saveMachine.addEventListener("click", run(saveMachine));
   el.deleteMachine.addEventListener("click", run(deleteMachine));
@@ -671,7 +767,7 @@
         loadProductionTestRefundCapability(),
       ];
       const sections = ["perfil", "empresa", "assinatura", "planos", "maquininhas", "configuração de pagamentos", "teste de pagamento", "teste de estorno"];
-      if (state.canManage) { loaders.push(loadServerUsage()); sections.push("uso do servidor"); }
+      if (state.canManage) { loaders.push(loadServerUsage(), loadPixSettings()); sections.push("uso do servidor", "chave Pix"); }
       const results = await Promise.allSettled(loaders);
       permissions();
       const failures = results.flatMap((result, index) => result.status === "rejected" ? [{ section: sections[index], error: result.reason }] : []);
