@@ -1,22 +1,348 @@
 (() => {
   'use strict';
   const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean).at(-1) || '');
-  const key = `nextstock:storefront:${slug}:cart:v1`;
-  const tokenKey = `nextstock:storefront:${slug}:tokens:v1`;
+  const scope = `nextstock:storefront:${slug}`;
+  const cartKey = scope + ':cart:v1';
+  const tokenKey = scope + ':tokens:v1';
+  const attemptKey = scope + ':checkout:v1';
   const $ = id => document.getElementById(id);
-  let cart = read(key, {}), nextCursor = null, store = null;
-  const money = cents => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(cents/100);
-  function read(k,fallback){try{return JSON.parse(localStorage.getItem(k)||'null')||fallback}catch{return fallback}}
-  function save(){localStorage.setItem(key,JSON.stringify(cart));renderCart()}
-  function text(tag,value,className){const el=document.createElement(tag);el.textContent=value;if(className)el.className=className;return el}
-  async function api(path,options={}){const response=await fetch(`/api/public/storefronts/${encodeURIComponent(slug)}${path}`,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.message||'Não foi possível concluir a operação.');return data}
-  async function load(reset=true){setMessage('Carregando…');try{const q=new URLSearchParams({limit:'20'});const search=$('search').value.trim();if(search)q.set('q',search);if(!reset&&nextCursor)q.set('cursor',nextCursor);const data=await api(`/products?${q}`);store=data.store;document.title=`${store.name} — Produtos`; $('storeName').textContent=store.name;$('storeDescription').textContent=store.description||'';if(reset)$('products').replaceChildren();data.products.forEach(renderProduct);nextCursor=data.nextCursor;$('moreButton').hidden=!nextCursor;setMessage(data.products.length?'':'Nenhum produto publicado.');configureFulfillment()}catch(e){setMessage(e.message,true);$('products').replaceChildren()}}
-  function renderProduct(product){const card=document.createElement('article');card.className='product';if(product.images[0]){const img=document.createElement('img');img.src=product.images[0];img.alt='';img.loading='lazy';card.append(img)}card.append(text('h2',product.name),text('p',money(product.priceCents),'price'));if(product.description)card.append(text('p',product.description));const button=text('button',product.available?'Adicionar':'Indisponível');button.type='button';button.disabled=!product.available;button.addEventListener('click',()=>{const current=cart[product.slug]?.quantity||0;const max=product.maximumOrderQuantity||9999;if(current>=max)return;cart[product.slug]={slug:product.slug,name:product.name,priceCents:product.priceCents,quantity:current+1,min:product.minimumOrderQuantity,max};save()});card.append(button);$('products').append(card)}
-  function renderCart(){$('cartItems').replaceChildren();let count=0;Object.values(cart).forEach(item=>{count+=item.quantity;const row=document.createElement('div');row.className='cart-row';row.append(text('span',`${item.name} — ${item.quantity} × ${money(item.priceCents)}`));const remove=text('button','−');remove.type='button';remove.addEventListener('click',()=>{item.quantity--;if(item.quantity<=0)delete cart[item.slug];save()});row.append(remove);$('cartItems').append(row)});$('cartCount').textContent=String(count);$('checkoutButton').disabled=!count||!store?.orderingEnabled}
-  function configureFulfillment(){const options=[...$('fulfillment').options];options.forEach(o=>o.disabled=!store.fulfillmentOptions.includes(o.value));const first=options.find(o=>!o.disabled);if(first)$('fulfillment').value=first.value;updateAddress()}
-  function updateAddress(){$('address').hidden=$('fulfillment').value!=='delivery';[...$('address').querySelectorAll('input')].forEach(i=>i.required=!$('address').hidden&&i.name!=='complement')}
-  async function checkout(event){event.preventDefault();if(!Object.keys(cart).length)return;const form=new FormData(event.currentTarget);const fulfillmentType=String(form.get('fulfillmentType'));const payload={customerName:String(form.get('customerName')),customerPhone:String(form.get('customerPhone')),fulfillmentType,items:Object.values(cart).map(i=>({productSlug:i.slug,quantity:i.quantity}))};const email=String(form.get('customerEmail')||'').trim(),notes=String(form.get('notes')||'').trim();if(email)payload.customerEmail=email;if(notes)payload.notes=notes;if(fulfillmentType==='delivery')payload.deliveryAddress={postalCode:String(form.get('postalCode')),street:String(form.get('street')),number:String(form.get('number')),complement:String(form.get('complement')||'')||undefined,neighborhood:String(form.get('neighborhood')),city:String(form.get('city')),state:String(form.get('state')).toUpperCase()};const idempotency=crypto.randomUUID();$('checkoutButton').disabled=true;try{const data=await api('/orders',{method:'POST',headers:{'Idempotency-Key':idempotency},body:JSON.stringify(payload)});const tokens=read(tokenKey,[]);tokens.unshift({token:data.order.trackingToken,phone:payload.customerPhone,reference:data.order.reference});localStorage.setItem(tokenKey,JSON.stringify(tokens.slice(0,3)));cart={};save();setMessage(`Pedido ${data.order.reference} confirmado.`);await loadOrders()}catch(e){setMessage(e.message,true)}finally{$('checkoutButton').disabled=false}}
-  async function loadOrders(){const phone=String(new FormData($('checkoutForm')).get('customerPhone')||'');const tokens=read(tokenKey,[]);const match=tokens.find(t=>t.phone.replace(/\D/g,'')===phone.replace(/\D/g,''));$('orders').replaceChildren();if(!match){$('orders').append(text('p','Informe o telefone usado e confirme ao menos um pedido neste dispositivo.'));return}try{const data=await api(`/orders?phone=${encodeURIComponent(phone)}`,{headers:{'x-storefront-order-token':match.token}});data.orders.forEach(order=>{const card=document.createElement('article');card.className='order';card.append(text('strong',order.publicReference),text('p',`${order.status} — ${money(order.totalCents)}`));if(['pending','preparing'].includes(order.status)){const token=tokens.find(t=>t.reference===order.publicReference)?.token||match.token;const cancel=text('button','× Cancelar');cancel.type='button';cancel.addEventListener('click',async()=>{if(!confirm('Cancelar este pedido?'))return;try{await api(`/orders/${encodeURIComponent(order.publicReference)}`,{method:'DELETE',headers:{'x-storefront-order-token':token}});await loadOrders()}catch(e){setMessage(e.message,true)}});card.append(cancel)}$('orders').append(card)})}catch(e){setMessage(e.message,true)}}
-  function setMessage(message,error=false){$('message').textContent=message;$('message').className=error?'error':''}
-  $('cartButton').addEventListener('click',()=>{$('cartDialog').showModal();renderCart()});$('searchButton').addEventListener('click',()=>load(true));$('moreButton').addEventListener('click',()=>load(false));$('fulfillment').addEventListener('change',updateAddress);$('checkoutForm').addEventListener('submit',checkout);$('loadOrders').addEventListener('click',loadOrders);renderCart();load();
+  const money = cents => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
+  let cart = read(cartKey, {});
+  let tokens = read(tokenKey, []).filter(item => item.token && item.reference);
+  let attempt = read(attemptKey, null);
+  let store = null;
+  let nextCursor = null;
+  let quantityProduct = null;
+  let currentPayment = null;
+  let busy = false;
+  let uploadBusy = false;
+  let paymentRequest = 0;
+
+  function read(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback; }
+    catch { return fallback; }
+  }
+  function persist(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); }
+    catch { throw new Error('Não foi possível salvar o acompanhamento neste dispositivo. Libere espaço e tente novamente.'); }
+  }
+  function text(tag, value, className) {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    if (className) node.className = className;
+    return node;
+  }
+  function setMessage(value, error = false, id = 'message') {
+    $(id).textContent = value;
+    $(id).className = error ? 'error' : '';
+  }
+  async function api(path, options = {}) {
+    const multipart = options.body instanceof FormData;
+    const response = await fetch(`/api/public/storefronts/${encodeURIComponent(slug)}${path}`, {
+      credentials: 'omit', cache: 'no-store', ...options,
+      headers: { ...(!multipart ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(Array.isArray(data.message) ? data.message.join(' ') : data.message || 'Não foi possível concluir.');
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+  function orderApi(entry, suffix, options = {}) {
+    return api(`/orders/${encodeURIComponent(entry.reference)}${suffix}`, {
+      ...options, headers: { 'x-storefront-order-token': entry.token, ...(options.headers || {}) },
+    });
+  }
+  function saveCart() {
+    persist(cartKey, cart);
+    renderCart();
+  }
+  async function load(reset = true) {
+    setMessage('Carregando produtos…');
+    try {
+      const query = new URLSearchParams({ limit: '20' });
+      if ($('search').value.trim()) query.set('q', $('search').value.trim());
+      if (!reset && nextCursor) query.set('cursor', nextCursor);
+      const data = await api('/products?' + query);
+      store = data.store;
+      $('storeName').textContent = store.name;
+      $('storeDescription').textContent = store.description || '';
+      document.title = store.name + ' — Produtos';
+      if (reset) $('products').replaceChildren();
+      data.products.forEach(renderProduct);
+      nextCursor = data.nextCursor;
+      $('moreButton').hidden = !nextCursor;
+      const allowed = store.fulfillmentOptions;
+      for (const option of $('fulfillment').options) option.disabled = !allowed.includes(option.value);
+      if (!allowed.includes($('fulfillment').value)) $('fulfillment').value = allowed[0] || '';
+      $('paymentMethod').querySelector('[value="pix"]').disabled = !store.paymentMethods?.includes('pix');
+      if (!store.paymentMethods?.includes($('paymentMethod').value)) $('paymentMethod').value = 'cash';
+      updateAddress();
+      renderCart();
+      setMessage(data.products.length ? '' : 'Nenhum produto publicado.');
+    } catch (error) { setMessage(error.message, true); }
+  }
+  function renderProduct(product) {
+    const card = text('article', '', 'product');
+    if (product.images?.[0]) {
+      const image = document.createElement('img');
+      image.src = product.images[0];
+      image.alt = product.name;
+      image.loading = 'lazy';
+      card.append(image);
+    }
+    card.append(text('h2', product.name), text('p', money(product.priceCents), 'price'));
+    if (product.description) card.append(text('p', product.description));
+    const add = text('button', product.available ? 'Adicionar ao carrinho' : 'Indisponível');
+    add.type = 'button';
+    add.disabled = !product.available;
+    add.addEventListener('click', () => {
+      if (attempt) { setMessage('Retome a confirmação do pedido antes de alterar o carrinho.', true); return; }
+      const max = (product.maximumOrderQuantity ?? 9999) - (cart[product.slug]?.quantity || 0);
+      if (max < product.minimumOrderQuantity) { setMessage('O limite deste produto já está no carrinho.', true); return; }
+      quantityProduct = product;
+      $('quantityProduct').textContent = product.name;
+      $('quantity').min = String(product.minimumOrderQuantity);
+      $('quantity').max = String(max);
+      $('quantity').value = String(product.minimumOrderQuantity);
+      $('quantityLimit').textContent = `De ${product.minimumOrderQuantity} até ${max} unidades.`;
+      $('quantityDialog').showModal();
+    });
+    card.append(add);
+    $('products').append(card);
+  }
+  function renderCart() {
+    $('cartItems').replaceChildren();
+    let count = 0;
+    let total = 0;
+    for (const item of Object.values(cart)) {
+      count += item.quantity;
+      total += item.priceCents * item.quantity;
+      const row = text('div', '', 'cart-row');
+      row.append(text('strong', item.name), text('span', `${item.quantity} × ${money(item.priceCents)}`));
+      const actions = text('div', '', 'cart-actions');
+      for (const [label, delta] of [['−', -1], ['+', 1]]) {
+        const button = text('button', label);
+        button.type = 'button';
+        button.setAttribute('aria-label', (delta < 0 ? 'Diminuir ' : 'Aumentar ') + item.name);
+        button.disabled = busy || !!attempt || (delta > 0 && item.quantity >= item.max);
+        button.addEventListener('click', () => {
+          item.quantity += delta;
+          if (item.quantity < item.min) delete cart[item.slug];
+          saveCart();
+        });
+        actions.append(button);
+      }
+      row.append(actions);
+      $('cartItems').append(row);
+    }
+    $('cartCount').textContent = String(count);
+    $('cartTotal').textContent = 'Total estimado: ' + money(total);
+    $('checkoutButton').disabled = busy || !!attempt || !count || !store?.orderingEnabled;
+    $('resumeCheckout').hidden = !attempt;
+    $('resumeCheckout').disabled = busy;
+    for (const control of $('checkoutForm').elements) {
+      if (!['checkoutButton', 'resumeCheckout'].includes(control.id)) control.disabled = busy || !!attempt;
+    }
+  }
+  function updateAddress() {
+    $('address').hidden = $('fulfillment').value !== 'delivery';
+    for (const input of $('address').querySelectorAll('input')) input.required = !$('address').hidden && input.name !== 'complement';
+  }
+  function checkoutPayload() {
+    const form = new FormData($('checkoutForm'));
+    const payload = {
+      customerName: String(form.get('customerName') || ''),
+      customerPhone: String(form.get('customerPhone') || ''),
+      fulfillmentType: String(form.get('fulfillmentType')),
+      paymentMethod: String(form.get('paymentMethod')),
+      items: Object.values(cart).map(item => ({ productSlug: item.slug, quantity: item.quantity })),
+    };
+    const email = String(form.get('customerEmail') || '').trim();
+    const notes = String(form.get('notes') || '').trim();
+    if (email) payload.customerEmail = email;
+    if (notes) payload.notes = notes;
+    if (payload.fulfillmentType === 'delivery') {
+      payload.deliveryAddress = {};
+      for (const field of ['postalCode', 'street', 'number', 'complement', 'neighborhood', 'city', 'state']) {
+        const value = String(form.get(field) || '').trim();
+        if (value || field !== 'complement') payload.deliveryAddress[field] = field === 'state' ? value.toUpperCase() : value;
+      }
+    }
+    return payload;
+  }
+  async function checkout(event) {
+    event?.preventDefault();
+    if (busy || (!attempt && !Object.keys(cart).length)) return;
+    try {
+      if (!attempt) {
+        attempt = { id: crypto.randomUUID(), payload: checkoutPayload(), createdAt: Date.now() };
+        persist(attemptKey, attempt);
+      }
+      busy = true;
+      renderCart();
+      setMessage('Confirmando pedido…', false, 'checkoutMessage');
+      const data = await api('/orders', {
+        method: 'POST', headers: { 'Idempotency-Key': attempt.id }, body: JSON.stringify(attempt.payload),
+      });
+      const entry = { token: data.order.trackingToken, reference: data.order.reference, createdAt: Date.now() };
+      tokens = [entry, ...tokens.filter(item => item.reference !== entry.reference)].slice(0, 30);
+      persist(tokenKey, tokens);
+      persist(cartKey, {});
+      persist(attemptKey, null);
+      cart = {};
+      attempt = null;
+      $('cartDialog').close();
+      setMessage('Pedido registrado. Confira o pagamento e acompanhe a situação abaixo.');
+      await showPayment(entry).catch(error => setMessage(error.message + ' Você pode reabrir o pedido em Meus pedidos.', true, 'paymentStatus'));
+      await loadOrders();
+    } catch (error) {
+      // HTTP validation errors confirm that no new order was accepted. Network failures retain the same attempt.
+      if (error.status >= 400 && error.status < 500 && error.status !== 429) {
+        attempt = null;
+        persist(attemptKey, null);
+      }
+      setMessage(error.message + (attempt ? ' Use Retomar confirmação para repetir com segurança.' : ''), true, 'checkoutMessage');
+    } finally { busy = false; renderCart(); }
+  }
+  function statusLabel(data) {
+    if (data.status === 'paid') return 'Pago';
+    if (data.status === 'canceled') return 'Cancelado';
+    if (data.status === 'delivered') return 'Entregue — consulte a loja sobre o pagamento';
+    if (data.expiresAt && new Date(data.expiresAt).getTime() <= Date.now()) return 'Expirado';
+    return 'Não pago — aguardando confirmação da loja';
+  }
+  async function loadOrders() {
+    $('ordersPanel').hidden = false;
+    $('orders').replaceChildren();
+    if (!tokens.length) { $('orders').append(text('p', 'Nenhum pedido salvo neste dispositivo.')); return; }
+    const entries = [...tokens].slice(0, 30);
+    const results = await Promise.allSettled(entries.map(entry => orderApi(entry, '/payment')));
+    results.forEach((result, index) => {
+      const entry = entries[index];
+      const card = text('article', '', 'order');
+      card.append(text('strong', entry.reference));
+      if (result.status === 'fulfilled') {
+        card.append(text('p', `${statusLabel(result.value)} · ${money(result.value.totalCents)}`));
+        const view = text('button', result.value.method === 'pix' ? 'Ver pedido e Pix' : 'Ver pedido');
+        view.type = 'button';
+        view.addEventListener('click', () => showPayment(entry).catch(error => setMessage(error.message, true)));
+        card.append(view);
+      } else card.append(text('p', 'Pedido temporariamente indisponível. Tente atualizar.'));
+      $('orders').append(card);
+    });
+  }
+  async function showPayment(entry) {
+    currentPayment = entry;
+    if (!$('paymentDialog').open) $('paymentDialog').showModal();
+    const requestId = ++paymentRequest;
+    $('paymentTitle').textContent = 'Pedido ' + entry.reference;
+    setMessage('Carregando pagamento…', false, 'paymentStatus');
+    $('pixPanel').hidden = true;
+    $('cashInstructions').hidden = true;
+    $('cancelOrder').hidden = true;
+    $('paymentSummary').textContent = '';
+    $('paymentExpiry').textContent = '';
+    $('receiptStatus').textContent = '';
+    $('receiptForm').hidden = true;
+    $('receiptActions').replaceChildren();
+    const data = await orderApi(entry, '/payment');
+    if (requestId !== paymentRequest) return;
+    $('paymentSummary').textContent = money(data.totalCents) + ' · ' + (data.method === 'pix' ? 'Pix' : 'Dinheiro');
+    setMessage(statusLabel(data), false, 'paymentStatus');
+    $('paymentExpiry').textContent = data.canPay && data.expiresAt ? 'Pedido disponível até ' + new Date(data.expiresAt).toLocaleString('pt-BR') + '.' : '';
+    $('pixPanel').hidden = !data.pix;
+    if (data.pix) {
+      $('pixReceiver').textContent = 'Recebedor: ' + data.pix.receiverName;
+      $('pixQrCode').src = data.pix.qrCode;
+      $('pixCopyPaste').value = data.pix.copyPaste;
+    }
+    $('cashInstructions').hidden = data.method !== 'cash' || !data.canPay;
+    $('receiptForm').hidden = data.method !== 'pix' || !!data.receipt || (!data.canPay && data.status !== 'paid');
+    $('cancelOrder').hidden = !data.canPay;
+    $('receiptStatus').textContent = data.receipt ? 'Comprovante enviado. O recebimento será conferido pela loja.' : '';
+    if (data.receipt?.scanStatus === 'PENDING') {
+      $('receiptStatus').textContent += ' A verificação automática do arquivo ainda não foi concluída.';
+    }
+    if (data.receipt && !['INFECTED', 'REJECTED'].includes(data.receipt.scanStatus)) {
+      const view = text('button', 'Consultar comprovante');
+      view.type = 'button';
+      view.addEventListener('click', async () => {
+        try {
+          const result = await orderApi(entry, '/receipt');
+          const link = text('a', 'Baixar comprovante', 'receipt-link');
+          link.href = result.url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          $('receiptActions').replaceChildren(link);
+        } catch (error) { setMessage(error.message, true, 'receiptStatus'); }
+      });
+      $('receiptActions').append(view);
+    }
+  }
+  async function uploadReceipt(event) {
+    event.preventDefault();
+    if (uploadBusy || !currentPayment) return;
+    const file = $('receiptFile').files[0];
+    if (!file) { setMessage('Selecione o comprovante que deseja enviar.', true, 'receiptStatus'); return; }
+    if (file.size > 5 * 1024 * 1024) { setMessage('O comprovante deve ter até 5 MB.', true, 'receiptStatus'); return; }
+    const body = new FormData();
+    body.append('file', file);
+    uploadBusy = true;
+    $('uploadReceipt').disabled = true;
+    const entry = currentPayment;
+    try {
+      await orderApi(entry, '/receipt', { method: 'POST', body });
+      $('receiptFile').value = '';
+      if (currentPayment === entry) await showPayment(entry);
+    } catch (error) { if (currentPayment === entry) setMessage(error.message, true, 'receiptStatus'); }
+    finally { uploadBusy = false; $('uploadReceipt').disabled = false; }
+  }
+
+  $('quantityForm').addEventListener('submit', event => {
+    event.preventDefault();
+    const quantity = $('quantity').valueAsNumber;
+    if (!quantityProduct || !Number.isInteger(quantity) || quantity < Number($('quantity').min) || quantity > Number($('quantity').max)) return;
+    const product = quantityProduct;
+    const current = cart[product.slug]?.quantity || 0;
+    cart[product.slug] = { slug: product.slug, name: product.name, priceCents: product.priceCents, quantity: current + quantity, min: product.minimumOrderQuantity, max: product.maximumOrderQuantity ?? 9999 };
+    saveCart();
+    $('quantityDialog').close();
+  });
+  $('copyPix').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('pixCopyPaste').value); setMessage('Código Pix copiado.', false, 'paymentStatus'); }
+    catch { $('pixCopyPaste').focus(); $('pixCopyPaste').select(); setMessage('Selecione e copie o código no campo Pix Copia e Cola.', false, 'paymentStatus'); }
+  });
+  $('cancelOrder').addEventListener('click', async () => {
+    if (!currentPayment || !confirm('Cancelar este pedido? Se você já transferiu um Pix, entre em contato com a loja para tratar a devolução.')) return;
+    const entry = currentPayment;
+    try { await orderApi(entry, '', { method: 'DELETE' }); await showPayment(entry); await loadOrders(); }
+    catch (error) { setMessage(error.message, true, 'paymentStatus'); }
+  });
+  $('refreshPayment').addEventListener('click', () => {
+    if (currentPayment) showPayment(currentPayment).catch(error => setMessage(error.message, true, 'paymentStatus'));
+  });
+  $('receiptForm').addEventListener('submit', uploadReceipt);
+  $('checkoutForm').addEventListener('submit', checkout);
+  $('resumeCheckout').addEventListener('click', () => checkout());
+  $('cartButton').addEventListener('click', () => { $('cartDialog').showModal(); renderCart(); });
+  $('ordersButton').addEventListener('click', () => { loadOrders().catch(error => setMessage(error.message, true)); $('ordersPanel').scrollIntoView({ behavior: 'smooth' }); });
+  $('loadOrders').addEventListener('click', () => loadOrders().catch(error => setMessage(error.message, true)));
+  $('searchButton').addEventListener('click', () => load(true));
+  $('moreButton').addEventListener('click', () => load(false));
+  $('fulfillment').addEventListener('change', updateAddress);
+  $('paymentDialog').addEventListener('close', () => { currentPayment = null; paymentRequest++; });
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+  }
+  window.addEventListener('beforeunload', event => {
+    if (!busy && !uploadBusy) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+  renderCart();
+  load();
+  if (tokens.length) loadOrders().catch(error => setMessage(error.message, true));
 })();

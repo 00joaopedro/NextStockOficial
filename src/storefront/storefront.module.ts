@@ -9,6 +9,7 @@ import {
   StorefrontAdminController,
   StorefrontPublicController,
 } from './storefront.controller';
+import { StorefrontPaymentService } from './storefront-payment.service';
 import { StorefrontService } from './storefront.service';
 @Module({
   imports: [
@@ -20,7 +21,7 @@ import { StorefrontService } from './storefront.service';
     SystemModule,
   ],
   controllers: [StorefrontAdminController, StorefrontPublicController],
-  providers: [StorefrontService],
+  providers: [StorefrontService, StorefrontPaymentService],
   exports: [StorefrontService],
 })
 export class StorefrontModule {}

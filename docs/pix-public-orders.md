@@ -16,23 +16,59 @@ credencial bancária. A validação de formato não verifica titularidade no ban
 
 ## Execução 2 — Produtos públicos e pagamento
 
-Usar o isolamento e as rotas da vitrine pública para o catálogo da loja.
-Criar pedido no servidor com preço e estoque autoritativos, idempotência e
-token privado de acompanhamento. Oferecer Dinheiro ou Pix por pedido, mantendo
-o limite de três pedidos ativos. Exibir QR Code, valor e Pix Copia e Cola.
-Preservar um snapshot dos dados de recebimento de cada pedido ao gerar o Pix.
+Implementada no mesmo PR. No Perfil, o administrador configura o nome, o link,
+a disponibilidade e os produtos publicados em “Produtos para clientes”.
+O link compartilhável `/loja/<slug>` abre sem login; os endpoints administrativos
+continuam protegidos. Apenas lojas explicitamente publicadas, com filial ativa,
+assinatura válida e fora do modo visualização são acessíveis. As variáveis
+STOREFRONT_PUBLIC_READ_ENABLED e STOREFRONT_ORDERING_ENABLED passam a ser chaves
+de desligamento: o valor literal `false` desativa; sem configuração, a publicação
+explícita pelo administrador governa a disponibilidade.
 
-Adicionar envio **opcional** de comprovante ao pedido, inclusive após o cliente
-voltar do aplicativo bancário. O upload não confirma pagamento. Reutilizar
-armazenamento privado, limites de upload, validação de conteúdo e varredura
-existentes. Aceitar inicialmente PDF, JPEG e PNG até 5 MB. Autorizar upload e
-leitura pelo token do pedido, escopo da loja e permissão do administrador.
-Não publicar anexos em URLs permanentes. Evitar duplicação ao repetir o envio.
+Cada pedido escolhe Dinheiro ou Pix, com preços e estoque calculados no servidor,
+idempotência e limite de três pedidos ativos por telefone normalizado. Pix só é
+oferecido quando a filial tem chave cadastrada. QR Code e Pix Copia e Cola usam
+um snapshot do valor, referência, chave e recebedor: editar a chave no Perfil não
+altera pedidos já emitidos. O código é Pix estático; não há confirmação bancária
+automática. Não exige nova credencial bancária.
 
-Persistir pedido e acesso de acompanhamento para retomada no mesmo dispositivo.
-Adotar 30 dias para o pedido pendente, com validade visível, cancelamento
-explícito e restauração de estoque consistente. O navegador pode fechar a aba;
-o acesso de retomada deve continuar disponível dentro da validade.
+O comprovante é **opcional**, no máximo um por pedido Pix, inclusive depois de o
+cliente retornar do aplicativo bancário. JPEG, PNG e PDF têm limite de 5 MB.
+Imagens são verificadas e reprocessadas; PDFs passam pelo scanner configurado.
+O estado PENDING permanece visível quando não há scanner ativo; não é declarado
+CLEAN. Downloads usam anexo, sem renderização inline na página. Arquivos
+infectados/rejeitados são bloqueados. Upload não altera o status do pedido para
+Pago. Reenviar o mesmo arquivo é idempotente; outro arquivo gera conflito.
+
+Usa o bucket existente de despesas (SUPABASE_STORAGE_BUCKET_EXPENSE_FILES), que
+**precisa ser privado**. O serviço verifica essa condição antes do upload e do
+download. Objetos ficam registrados com quota e metadata privada. Nenhum caminho
+ou URL permanente é publicado. Somente o token exato de cada pedido, dentro da
+mesma loja/tenant/filial, autoriza acompanhamento, envio e URL temporária. Não
+usa autenticação administrativa no navegador público. Trate esse token como
+segredo: ele fica salvo no dispositivo para retomada; não compartilhe o perfil
+do navegador com desconhecidos.
+
+Aplicar também a migration 20261201200000_public_order_pix_receipts antes do
+deploy pelo job administrativo existente. Ela adiciona o snapshot Pix e a relação
+privada de comprovante, com unicidade, RLS e FKs compostas por tenant. Não altera
+pagamentos de pedidos antigos. O cancelamento é revalidado na transação de vínculo
+do comprovante, evitando anexá-lo a um pedido cancelado durante o upload.
+
+Carrinho, tokens e tentativa de confirmação ficam salvos no mesmo navegador.
+Após falha de rede ou recarga, “Retomar confirmação” reutiliza a mesma chave e o
+mesmo conteúdo; pedidos confirmados podem ser reabertos em Meus pedidos. Pendentes
+mantêm a reserva de 30 dias, com validade visível e cancelamento explícito.
+A página de pagamento não tem fechamento automático. O navegador/sistema pode
+encerrar a aba; nenhum site pode impedir isso, mas o acompanhamento é recuperável
+no mesmo dispositivo enquanto os dados locais forem preservados. Não há polling
+automático; “Atualizar situação” consulta o estado atual.
+
+Validação: testes de payload/CRC, autorização por pedido, upload privado, conteúdo
+incompatível, repetição e cancelamento concorrente; integração PostgreSQL executada
+no CI para três pedidos, idempotência, snapshot e isolamento. A interface pode ser
+validada em navegador com APIs simuladas sem realizar transferências bancárias.
+A exibição administrativa do comprovante em Pedidos fica na execução 3.
 
 ## Execução 3 — Pedidos e validação completa
 

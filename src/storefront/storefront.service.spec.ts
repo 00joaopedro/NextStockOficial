@@ -102,6 +102,7 @@ describe('StorefrontService security boundaries', () => {
         name: 'Loja',
         description: 'Publica',
         orderingEnabled: true,
+        paymentMethods: ['cash'],
         fulfillmentOptions: ['pickup'],
       },
     });

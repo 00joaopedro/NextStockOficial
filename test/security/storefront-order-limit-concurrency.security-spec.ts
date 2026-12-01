@@ -18,6 +18,7 @@ import * as request from 'supertest';
 import { AuditOutboxService } from '../../src/audit/audit-outbox.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { PublicRateLimitGuard } from '../../src/security/public-rate-limit.guard';
+import { StorefrontPaymentService } from '../../src/storefront/storefront-payment.service';
 import { StorefrontPublicController } from '../../src/storefront/storefront.controller';
 import { CreateGuestOrderDto } from '../../src/storefront/dto/storefront-public.dto';
 import { StorefrontService } from '../../src/storefront/storefront.service';
@@ -424,7 +425,10 @@ describe('RC-015 through the real StorefrontService', () => {
     try {
       const moduleRef = await Test.createTestingModule({
         controllers: [StorefrontPublicController],
-        providers: [{ provide: StorefrontService, useValue: service }],
+        providers: [
+          { provide: StorefrontService, useValue: service },
+          { provide: StorefrontPaymentService, useValue: {} },
+        ],
       })
         .overrideGuard(PublicRateLimitGuard)
         .useValue({ canActivate: () => true })

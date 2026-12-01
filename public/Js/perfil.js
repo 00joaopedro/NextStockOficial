@@ -3,6 +3,8 @@
     user: null,
     pix: null,
     pixLoaded: false,
+    storefront: null,
+    storefrontLoaded: false,
     selectedBranch: null,
     canManage: false,
     preview: false,
@@ -40,6 +42,12 @@
     productionTestRefundPanel: $("productionTestRefundPanel"), productionTestRefundBtn: $("productionTestRefundBtn"), productionTestRefundDescription: $("productionTestRefundDescription"),
     productionTestRefundDiagnosticAccessPanel: $("productionTestRefundDiagnosticAccessPanel"),
     productionTestRefundDiagnosticBtn: $("productionTestRefundDiagnosticBtn"), productionTestRefundDiagnosticPanel: $("productionTestRefundDiagnosticPanel"), productionTestRefundDiagnosticOutput: $("productionTestRefundDiagnosticOutput"), copyProductionTestRefundDiagnosticBtn: $("copyProductionTestRefundDiagnosticBtn"),
+    storefrontPanel: $("storefrontPanel"), storefrontForm: $("storefrontForm"),
+    storefrontName: $("storefrontName"), storefrontSlug: $("storefrontSlug"), storefrontStatus: $("storefrontStatus"),
+    storefrontFulfillment: $("storefrontFulfillment"), storefrontSave: $("saveStorefrontBtn"),
+    storefrontMessage: $("storefrontStatusMessage"), storefrontLink: $("storefrontLink"),
+    storefrontCopy: $("copyStorefrontLinkBtn"), storefrontOpen: $("openStorefrontLink"),
+    storefrontDetails: $("storefrontProductDetails"), storefrontProducts: $("storefrontProducts"),
     pixPanel: $("pixSettingsPanel"), pixStatus: $("pixSettingsStatus"), pixSummary: $("pixSettingsSummary"),
     pixForm: $("pixSettingsForm"), pixType: $("pixKeyType"), pixKey: $("pixKey"),
     pixName: $("pixReceiverName"), pixCity: $("pixReceiverCity"),
@@ -168,6 +176,10 @@
   function busy(value) { state.busy = value; permissions(); }
   function permissions() {
     const blocked = state.busy || state.preview;
+    el.storefrontPanel.hidden = !state.canManage;
+    for (const control of el.storefrontForm.elements) control.disabled = blocked || !state.canManage || !state.storefrontLoaded;
+    for (const control of el.storefrontProducts.querySelectorAll("input")) control.disabled = blocked || !state.canManage;
+    el.storefrontCopy.disabled = !state.storefront?.publicSlug;
     el.pixPanel.hidden = !state.canManage;
     const pixBlocked = blocked || !state.canManage || !state.pixLoaded;
     [el.pixType, el.pixKey, el.pixName, el.pixCity, el.pixSave, el.pixEdit].forEach((control) => { control.disabled = pixBlocked; });
@@ -215,6 +227,82 @@
     el.email.value = data.company?.email || "";
     el.contact.value = data.company?.contato || "";
   }
+  async function loadStorefront() {
+    if (!state.canManage) return;
+    const data = await api("/api/storefront");
+    state.storefront = data.storefront;
+    state.storefrontLoaded = true;
+    const store = state.storefront;
+    el.storefrontName.value = store?.publicName || clean(el.company.value);
+    el.storefrontSlug.value = store?.publicSlug || "";
+    el.storefrontStatus.value = store?.status || "draft";
+    el.storefrontFulfillment.value = store?.pickupEnabled && store?.deliveryEnabled ? "both" : store?.deliveryEnabled ? "delivery" : "pickup";
+    el.storefrontLink.value = store ? new URL("/loja/" + encodeURIComponent(store.publicSlug), location.origin).href : "";
+    el.storefrontOpen.hidden = !store;
+    if (store) el.storefrontOpen.href = el.storefrontLink.value;
+    el.storefrontDetails.hidden = !store;
+    el.storefrontMessage.textContent = store?.status === "active" ? "Loja publicada. Os clientes verão os produtos marcados abaixo." : "A loja pública está em rascunho ou pausada.";
+    if (store) await loadStorefrontProducts();
+    permissions();
+  }
+
+  async function saveStorefront(event) {
+    event.preventDefault();
+    if (state.busy || state.preview || !state.canManage || !state.storefrontLoaded) return;
+    busy(true);
+    try {
+      const fulfillment = el.storefrontFulfillment.value;
+      await api("/api/storefront", {
+        method: "POST", body: JSON.stringify({
+          branchId: state.selectedBranch.id, publicName: clean(el.storefrontName.value),
+          publicSlug: clean(el.storefrontSlug.value), status: el.storefrontStatus.value,
+          publicDescription: state.storefront?.publicDescription || undefined,
+          orderingEnabled: true, pickupEnabled: fulfillment !== "delivery", deliveryEnabled: fulfillment !== "pickup",
+        }),
+      });
+      await loadStorefront();
+      message("Configuração da loja pública salva.", "success");
+    } finally { busy(false); }
+  }
+
+  async function loadStorefrontProducts() {
+    const data = await api("/api/storefront/products");
+    el.storefrontProducts.replaceChildren();
+    for (const product of data.products) {
+      const listing = product.storefrontListings?.[0];
+      const label = document.createElement("label");
+      label.className = "payment-item";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = listing?.isPublished === true;
+      checkbox.disabled = state.preview;
+      const name = document.createElement("span");
+      name.textContent = product.name;
+      label.append(checkbox, name);
+      checkbox.addEventListener("change", async () => {
+        if (state.busy || state.preview || !state.canManage) return;
+        const publish = checkbox.checked;
+        busy(true);
+        try {
+          await api("/api/storefront/products", {
+            method: "PATCH", body: JSON.stringify({
+              productId: product.id, publicSlug: listing?.publicSlug || "produto-" + product.id,
+              isPublished: publish, availableForOnlineOrder: publish,
+              minimumOrderQuantity: listing?.minimumOrderQuantity || 1,
+              maximumOrderQuantity: listing?.maximumOrderQuantity || undefined,
+              publicName: listing?.publicName || undefined,
+              publicDescription: listing?.publicDescription || undefined,
+              sortOrder: listing?.sortOrder || 0,
+            }),
+          });
+          message(publish ? "Produto publicado." : "Produto retirado da loja pública.", "success");
+        } catch (error) { checkbox.checked = !publish; message(error.message, "error"); }
+        finally { busy(false); }
+      });
+      el.storefrontProducts.append(label);
+    }
+  }
+
   function renderPixSettings() {
     const pix = state.pix;
     el.pixForm.hidden = true;
@@ -729,6 +817,11 @@
   async function savePaymentRoute() { busy(true); try { await api("/api/payments/routing",{method:"POST",body:JSON.stringify({method:el.routeMethod.value,context:el.routeContext.value,connectionId:el.routeConnection.value})});await loadPaymentConfiguration();message("Preferência de processamento salva.","success"); } finally { busy(false); } }
 
   function run(action) { return () => action().catch((error) => { message(error.message, "error"); busy(false); }); }
+  el.storefrontForm.addEventListener("submit", (event) => { saveStorefront(event).catch((error) => message(error.message, "error")); });
+  el.storefrontCopy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(el.storefrontLink.value); message("Link da loja copiado.", "success"); }
+    catch { el.storefrontLink.focus(); el.storefrontLink.select(); message("Selecione e copie o link da loja."); }
+  });
   el.pixEdit.addEventListener("click", () => {
     if (state.busy || state.preview || !state.canManage || !state.pixLoaded) return;
     el.pixForm.hidden = false;
@@ -767,7 +860,7 @@
         loadProductionTestRefundCapability(),
       ];
       const sections = ["perfil", "empresa", "assinatura", "planos", "maquininhas", "configuração de pagamentos", "teste de pagamento", "teste de estorno"];
-      if (state.canManage) { loaders.push(loadServerUsage(), loadPixSettings()); sections.push("uso do servidor", "chave Pix"); }
+      if (state.canManage) { loaders.push(loadServerUsage(), loadPixSettings(), loadStorefront()); sections.push("uso do servidor", "chave Pix", "loja pública"); }
       const results = await Promise.allSettled(loaders);
       permissions();
       const failures = results.flatMap((result, index) => result.status === "rejected" ? [{ section: sections[index], error: result.reason }] : []);

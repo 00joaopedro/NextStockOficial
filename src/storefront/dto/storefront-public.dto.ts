@@ -15,7 +15,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { FulfillmentType } from '@prisma/client';
+import { FulfillmentType, OrderPaymentMethod } from '@prisma/client';
 import { IsStorefrontPhone } from '../storefront-phone.validator';
 
 export class PublicProductsQueryDto {
@@ -41,6 +41,10 @@ class DeliveryAddressDto {
   @IsString() @Matches(/^[A-Za-z]{2}$/) state!: string;
 }
 export class CreateGuestOrderDto {
+  @IsOptional()
+  @IsEnum({ cash: OrderPaymentMethod.cash, pix: OrderPaymentMethod.pix })
+  paymentMethod?: 'cash' | 'pix';
+
   @IsString() @MaxLength(120) customerName!: string;
   @IsString() @IsStorefrontPhone() customerPhone!: string;
   @IsOptional() @IsEmail() @MaxLength(160) customerEmail?: string;

@@ -18,7 +18,9 @@ import {
   Prisma,
   Role,
   StorefrontStatus,
+  SystemMode,
 } from '@prisma/client';
+import { buildPixPayload } from './pix-payload';
 import { createHash, createHmac, randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantContextService } from '../tenancy/tenant-context.service';
@@ -370,10 +372,7 @@ export class StorefrontService {
     dto: CreateGuestOrderDto,
     meta: RequestMeta,
   ) {
-    if (
-      !process.env.STOREFRONT_ORDERING_ENABLED ||
-      process.env.STOREFRONT_ORDERING_ENABLED !== 'true'
-    )
+    if (process.env.STOREFRONT_ORDERING_ENABLED === 'false')
       throw new ServiceUnavailableException(
         'Pedidos online estao temporariamente indisponiveis.',
       );
@@ -546,20 +545,55 @@ export class StorefrontService {
               (sum, item) => sum + item.totalPriceCents,
               0,
             );
+            if (
+              !Number.isSafeInteger(subtotalCents) ||
+              subtotalCents <= 0 ||
+              subtotalCents > 2147483647
+            ) {
+              throw new BadRequestException(
+                'Total do pedido fora do limite permitido.',
+              );
+            }
+            const paymentMethod = dto.paymentMethod ?? OrderPaymentMethod.cash;
+            const reference = `NS-${randomBytes(8).toString('hex').toUpperCase()}`;
+            let pixPayload: string | null = null;
+            let pixReceiverName: string | null = null;
+            if (paymentMethod === OrderPaymentMethod.pix) {
+              const settings = await tx.branchPixSettings.findFirst({
+                where: {
+                  tenantId: storefront.tenantId,
+                  branchId: storefront.branchId,
+                },
+              });
+              if (!settings)
+                throw new ConflictException(
+                  'Pix indisponível. Escolha dinheiro ou consulte a loja.',
+                );
+              pixPayload = buildPixPayload({
+                key: settings.key,
+                receiverName: settings.receiverName,
+                receiverCity: settings.receiverCity,
+                totalCents: subtotalCents,
+                reference,
+              });
+              pixReceiverName = settings.receiverName;
+            }
             const order = await tx.order.create({
               data: {
                 tenantId: storefront.tenantId,
                 branchId: storefront.branchId,
                 storefrontId: storefront.id,
                 source: OrderSource.storefront_guest,
-                publicReference: `NS-${randomBytes(8).toString('hex').toUpperCase()}`,
+                publicReference: reference,
                 publicAccessTokenHash: this.hashSecret(trackingToken),
                 idempotencyKeyHash: keyHash,
                 idempotencyRequestHash: requestHash,
                 customerName: dto.customerName.trim(),
                 customerPhone: phone,
                 customerEmail: clean(dto.customerEmail)?.toLowerCase(),
-                paymentMethod: OrderPaymentMethod.other,
+                paymentMethod,
+                pixPayload,
+                pixReceiverName,
                 status: OrderStatus.pending,
                 createdAt: operationTime,
                 subtotalCents,
@@ -702,6 +736,7 @@ export class StorefrontService {
       where: {
         storefrontId: storefront.id,
         customerPhone: phone,
+        publicAccessTokenHash: this.hashSecret(token),
         source: OrderSource.storefront_guest,
         createdAt: { gte: new Date(Date.now() - 30 * 86400000) },
         deletedAt: null,
@@ -712,6 +747,8 @@ export class StorefrontService {
         subtotalCents: true,
         totalCents: true,
         fulfillmentType: true,
+        paymentMethod: true,
+        paymentReceipt: { select: { createdAt: true } },
         createdAt: true,
         reservationExpiresAt: true,
         items: {
@@ -806,19 +843,37 @@ export class StorefrontService {
     return { ok: true, reference: order.publicReference, status: order.status };
   }
 
-  private async resolvePublic(slugInput: string, requireOrdering = false) {
-    if (process.env.STOREFRONT_PUBLIC_READ_ENABLED !== 'true')
+  async resolvePublic(slugInput: string, requireOrdering = false) {
+    if (process.env.STOREFRONT_PUBLIC_READ_ENABLED === 'false')
       throw new NotFoundException(PUBLIC_NOT_FOUND);
     const slug = normalizePublicSlug(slugInput);
     let storefront = await this.prisma.storefront.findUnique({
       where: { publicSlug: slug },
-      include: { branch: { select: { isActive: true } } },
+      include: {
+        tenant: { select: { mode: true } },
+        branch: {
+          select: {
+            isActive: true,
+            pixSettings: { select: { branchId: true } },
+          },
+        },
+      },
     });
     if (!storefront) {
       const redirect = await this.prisma.storefrontSlugRedirect.findUnique({
         where: { oldSlug: slug },
         include: {
-          storefront: { include: { branch: { select: { isActive: true } } } },
+          storefront: {
+            include: {
+              tenant: { select: { mode: true } },
+              branch: {
+                select: {
+                  isActive: true,
+                  pixSettings: { select: { branchId: true } },
+                },
+              },
+            },
+          },
         },
       });
       if (redirect && (!redirect.expiresAt || redirect.expiresAt > new Date()))
@@ -827,7 +882,8 @@ export class StorefrontService {
     if (
       !storefront ||
       storefront.status !== StorefrontStatus.active ||
-      !storefront.branch.isActive
+      !storefront.branch.isActive ||
+      storefront.tenant?.mode === SystemMode.visualizacao
     )
       throw new NotFoundException(PUBLIC_NOT_FOUND);
     const entitlement = await this.billing.forTenant(storefront.tenantId);
@@ -858,6 +914,10 @@ export class StorefrontService {
       name: storefront.publicName,
       description: storefront.publicDescription,
       orderingEnabled: storefront.orderingEnabled,
+      paymentMethods: [
+        'cash',
+        ...(storefront.branch.pixSettings ? ['pix'] : []),
+      ],
       fulfillmentOptions: [
         storefront.pickupEnabled ? 'pickup' : null,
         storefront.deliveryEnabled ? 'delivery' : null,
@@ -884,11 +944,14 @@ export class StorefrontService {
         item.availableForOnlineOrder &&
         item.product.quantity >= item.minimumOrderQuantity,
       minimumOrderQuantity: item.minimumOrderQuantity,
-      maximumOrderQuantity: item.maximumOrderQuantity,
+      maximumOrderQuantity: Math.min(
+        item.maximumOrderQuantity ?? 9999,
+        item.product.quantity,
+      ),
       images: images.filter(Boolean),
     };
   }
-  private hashSecret(value: string) {
+  hashSecret(value: string) {
     return createHmac(
       'sha256',
       process.env.STOREFRONT_TOKEN_SECRET ||
@@ -911,7 +974,7 @@ export class StorefrontService {
   private assertTrackingToken(token: string) {
     if (!token || token.length < 32)
       throw new NotFoundException('Pedido nao encontrado.');
-    // The token is storefront-scoped. Exact per-order authorization is checked by reference on cancellation.
+    // Each token grants access only to its own order.
     if (!/^[A-Za-z0-9_-]+$/.test(token))
       throw new NotFoundException('Pedido nao encontrado.');
   }
@@ -919,7 +982,8 @@ export class StorefrontService {
     return {
       order: {
         reference: order.publicReference,
-        status: 'confirmed',
+        status: order.status,
+        paymentMethod: order.paymentMethod,
         fulfillmentType: order.fulfillmentType,
         subtotalCents: order.subtotalCents,
         totalCents: order.totalCents,
@@ -997,6 +1061,14 @@ function aggregateItems(
       item.productSlug,
       (values.get(item.productSlug) || 0) + item.quantity,
     );
+  if (
+    [...values.values()].some(
+      (quantity) =>
+        !Number.isInteger(quantity) || quantity < 1 || quantity > 9999,
+    )
+  ) {
+    throw new BadRequestException('Quantidade fora do limite por produto.');
+  }
   return [...values]
     .map(([productSlug, quantity]) => ({ productSlug, quantity }))
     .sort((a, b) => a.productSlug.localeCompare(b.productSlug));
@@ -1021,8 +1093,7 @@ function isGuestOrderIdempotencyViolation(
       ? [target]
       : [];
   return (
-    fields.includes('storefront_id') &&
-    fields.includes('idempotency_key_hash')
+    fields.includes('storefront_id') && fields.includes('idempotency_key_hash')
   );
 }
 function encodeCursor(id: string) {

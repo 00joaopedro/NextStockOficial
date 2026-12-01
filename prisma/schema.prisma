@@ -245,6 +245,9 @@ model StoredFile {
   quotaReservation   UploadQuotaReservation? @relation(fields: [quotaReservationId], references: [id], onDelete: SetNull)
   quotaReservationId String?                 @unique @map("quota_reservation_id") @db.Uuid
 
+  orderPaymentReceipt OrderPaymentReceipt?
+
+  @@unique([id, tenantId])
   @@unique([bucket, storagePath])
   @@index([tenantId, module, uploadedAt])
   @@index([tenantId, status])
@@ -1386,6 +1389,9 @@ model Order {
   deliveryAddress        Json?              @map("delivery_address")
   reservationExpiresAt   DateTime?          @map("reservation_expires_at")
   stockRestoredAt        DateTime?          @map("stock_restored_at")
+  pixPayload             String?            @map("pix_payload")
+  pixReceiverName        String?            @map("pix_receiver_name")
+  paymentReceipt         OrderPaymentReceipt?
   version                Int                @default(1)
 
   createdBy                    UserProfile?                  @relation("OrderCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -2826,4 +2832,18 @@ model BranchPixSettings {
   @@index([tenantId])
   @@unique([branchId, tenantId])
   @@map("branch_pix_settings")
+}
+
+model OrderPaymentReceipt {
+  orderId     String   @id @map("order_id") @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  storedFileId String  @unique @map("stored_file_id") @db.Uuid
+  contentHash String   @map("content_hash") @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at")
+  order       Order    @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Cascade)
+  storedFile  StoredFile @relation(fields: [storedFileId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@unique([tenantId, orderId])
+  @@unique([storedFileId, tenantId])
+  @@map("order_payment_receipts")
 }
