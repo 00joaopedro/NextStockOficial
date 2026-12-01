@@ -75,7 +75,16 @@ describeDatabase('Pix profile isolation and concurrency', () => {
 
   afterAll(async () => {
     await app?.close();
-    await prisma?.$disconnect();
+    try {
+      // Other suites use the same CI queue. Remove only this fixture's events.
+      if (prisma && branch) {
+        await prisma.auditOutboxEvent.deleteMany({
+          where: { branchId: branch.id },
+        });
+      }
+    } finally {
+      await prisma?.$disconnect();
+    }
   });
 
   it('nega acesso anônimo, vendedor e filial estrangeira', async () => {
