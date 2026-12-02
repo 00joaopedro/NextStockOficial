@@ -112,9 +112,6 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
     fixture = { tenant, branch, product, store, listing };
     storage = {
       getProductImageUrl: jest.fn(),
-      getOrderReceiptUrl: jest
-        .fn()
-        .mockResolvedValue('https://storage.test/private-receipt'),
       uploadOrderReceipt: jest.fn(async (input) =>
         prisma!.storedFile.create({
           data: {

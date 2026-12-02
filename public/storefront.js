@@ -208,7 +208,7 @@
     } finally { busy = false; renderCart(); }
   }
   function statusLabel(data) {
-    if (data.paymentStatus === 'paid' || data.status === 'paid') return data.status === 'delivered' ? 'Pago · Entregue' : 'Pago';
+    if (data.paymentStatus === 'paid' || (!data.paymentStatus && data.status === 'paid')) return data.status === 'delivered' ? 'Pago · Entregue' : 'Pago';
     if (data.paymentStatus === 'refunded') return 'Estornado';
     if (data.paymentStatus === 'reversal_pending') return 'Pagamento em revisão — consulte a loja';
     if (data.status === 'canceled') return 'Cancelado';
