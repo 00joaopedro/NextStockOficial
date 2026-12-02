@@ -68,6 +68,7 @@
       const data = await api('/products?' + query);
       store = data.store;
       $('storeName').textContent = store.name;
+      $('storeName').style.color = /^#[0-9a-f]{6}$/i.test(store.titleColor || '') ? store.titleColor : '#000000';
       $('storeDescription').textContent = store.description || '';
       document.title = store.name + ' — Produtos';
       if (reset) $('products').replaceChildren();

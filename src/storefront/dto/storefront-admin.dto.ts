@@ -24,6 +24,13 @@ export class UpsertStorefrontDto {
     message: 'O nome da loja deve ter no máximo 30 caracteres.',
   })
   publicName!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^#[0-9A-Fa-f]{6}$/, {
+    message: 'Escolha uma cor hexadecimal válida para o título.',
+  })
+  titleColor?: string;
   @IsOptional() @IsString() @MaxLength(1000) publicDescription?: string;
   @IsEnum(StorefrontStatus) status!: StorefrontStatus;
   @IsBoolean() orderingEnabled!: boolean;

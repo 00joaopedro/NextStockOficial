@@ -99,3 +99,16 @@ ser solicitados diretamente; seus dados e ações continuam protegidos pela API
 com autenticação, papéis e contexto de tenant/filial. A página pública não carrega
 sidebar nem sessão administrativa. Use o link público da filial para clientes,
 não o endereço administrativo /produtos.html.
+
+## Aparência do título público
+
+No Perfil, o administrador edita o nome público e escolhe a cor pelo seletor
+nativo de cores. A prévia muda ao digitar ou escolher a cor, sem gravar.
+“Alterar cor” abre a paleta; “Padrão (preto)” restaura #000000 na prévia.
+“Salvar loja pública” publica nome e cor juntos; ao recarregar aparecem os
+valores salvos. A página pública aplica somente cores hexadecimais de seis
+dígitos, com preto como padrão e fundo branco no título para legibilidade.
+A configuração pertence à filial e segue as permissões administrativas existentes.
+Aplicar a migration 20261202180000_storefront_title_color antes do deploy.
+Ela preenche lojas existentes com preto e impede cores inválidas no banco.
+Omitir a cor na API preserva a configuração existente.

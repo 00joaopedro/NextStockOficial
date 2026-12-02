@@ -42,6 +42,7 @@
     productionTestRefundPanel: $("productionTestRefundPanel"), productionTestRefundBtn: $("productionTestRefundBtn"), productionTestRefundDescription: $("productionTestRefundDescription"),
     productionTestRefundDiagnosticAccessPanel: $("productionTestRefundDiagnosticAccessPanel"),
     productionTestRefundDiagnosticBtn: $("productionTestRefundDiagnosticBtn"), productionTestRefundDiagnosticPanel: $("productionTestRefundDiagnosticPanel"), productionTestRefundDiagnosticOutput: $("productionTestRefundDiagnosticOutput"), copyProductionTestRefundDiagnosticBtn: $("copyProductionTestRefundDiagnosticBtn"),
+    storefrontTitleColor: $("storefrontTitleColor"), storefrontTitlePreview: $("storefrontTitlePreview"),
     storefrontPanel: $("storefrontPanel"), storefrontForm: $("storefrontForm"),
     storefrontName: $("storefrontName"), storefrontSlug: $("storefrontSlug"), storefrontStatus: $("storefrontStatus"),
     storefrontFulfillment: $("storefrontFulfillment"), storefrontSave: $("saveStorefrontBtn"),
@@ -227,6 +228,10 @@
     el.email.value = data.company?.email || "";
     el.contact.value = data.company?.contato || "";
   }
+  function renderStorefrontTitlePreview() {
+    el.storefrontTitlePreview.textContent = clean(el.storefrontName.value) || "Nome da loja";
+    el.storefrontTitlePreview.style.color = /^#[0-9a-f]{6}$/i.test(el.storefrontTitleColor.value) ? el.storefrontTitleColor.value : "#000000";
+  }
   async function loadStorefront() {
     if (!state.canManage) return;
     const data = await api("/api/storefront");
@@ -234,6 +239,8 @@
     state.storefrontLoaded = true;
     const store = state.storefront;
     el.storefrontName.value = store?.publicName || clean(el.company.value);
+    el.storefrontTitleColor.value = /^#[0-9a-f]{6}$/i.test(store?.titleColor || "") ? store.titleColor : "#000000";
+    renderStorefrontTitlePreview();
     el.storefrontSlug.value = store?.publicSlug || "";
     el.storefrontStatus.value = store?.status || "draft";
     el.storefrontFulfillment.value = store?.pickupEnabled && store?.deliveryEnabled ? "both" : store?.deliveryEnabled ? "delivery" : "pickup";
@@ -254,7 +261,7 @@
       const fulfillment = el.storefrontFulfillment.value;
       await api("/api/storefront", {
         method: "POST", body: JSON.stringify({
-          branchId: state.selectedBranch.id, publicName: clean(el.storefrontName.value),
+          branchId: state.selectedBranch.id, publicName: clean(el.storefrontName.value), titleColor: el.storefrontTitleColor.value,
           publicSlug: clean(el.storefrontSlug.value), status: el.storefrontStatus.value,
           publicDescription: state.storefront?.publicDescription || undefined,
           orderingEnabled: true, pickupEnabled: fulfillment !== "delivery", deliveryEnabled: fulfillment !== "pickup",
@@ -818,6 +825,10 @@
   async function savePaymentRoute() { busy(true); try { await api("/api/payments/routing",{method:"POST",body:JSON.stringify({method:el.routeMethod.value,context:el.routeContext.value,connectionId:el.routeConnection.value})});await loadPaymentConfiguration();message("Preferência de processamento salva.","success"); } finally { busy(false); } }
 
   function run(action) { return () => action().catch((error) => { message(error.message, "error"); busy(false); }); }
+  el.storefrontName.addEventListener("input", renderStorefrontTitlePreview);
+  el.storefrontTitleColor.addEventListener("input", renderStorefrontTitlePreview);
+  $("changeStorefrontTitleColor").addEventListener("click", () => { el.storefrontTitleColor.click(); });
+  $("resetStorefrontTitleColor").addEventListener("click", () => { el.storefrontTitleColor.value = "#000000"; renderStorefrontTitlePreview(); });
   el.storefrontForm.addEventListener("submit", (event) => { saveStorefront(event).catch((error) => message(error.message, "error")); });
   el.storefrontCopy.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(el.storefrontLink.value); message("Link da loja copiado.", "success"); }

@@ -445,4 +445,56 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
     await expect(orders.deliver(admin, saved.id)).rejects.toThrow();
     expect(await prisma!.sale.count({ where: { orderId: saved.id } })).toBe(0);
   });
+  it('salva cor por filial, publica e preserva ao omitir o campo', async () => {
+    const context = new TenantContextService(prisma as any, {} as any);
+    const service = new StorefrontService(
+      prisma as any,
+      context,
+      {} as any,
+      storage,
+      new AuditOutboxService(prisma as any),
+    );
+    const dto = {
+      branchId: fixture.branch.id,
+      publicName: 'Loja nova',
+      publicSlug: fixture.store.publicSlug,
+      titleColor: '#Ab12Cd',
+      status: StorefrontStatus.active,
+      orderingEnabled: true,
+      pickupEnabled: true,
+      deliveryEnabled: false,
+    };
+    await service.upsertAdmin(admin, dto);
+    expect(
+      (
+        await prisma!.storefront.findUniqueOrThrow({
+          where: { id: fixture.store.id },
+        })
+      ).titleColor,
+    ).toBe('#ab12cd');
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/public/storefronts/' + fixture.store.publicSlug + '/products',
+    });
+    expect(response.json().store).toMatchObject({
+      name: 'Loja nova',
+      titleColor: '#ab12cd',
+    });
+    await service.upsertAdmin(admin, { ...dto, titleColor: undefined });
+    expect(
+      (
+        await prisma!.storefront.findUniqueOrThrow({
+          where: { id: fixture.store.id },
+        })
+      ).titleColor,
+    ).toBe('#ab12cd');
+    await service.upsertAdmin(admin, { ...dto, titleColor: '#000000' });
+    expect(
+      (
+        await prisma!.storefront.findUniqueOrThrow({
+          where: { id: fixture.store.id },
+        })
+      ).titleColor,
+    ).toBe('#000000');
+  });
 });

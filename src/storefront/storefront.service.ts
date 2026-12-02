@@ -111,6 +111,7 @@ export class StorefrontService {
             branchId: context.branchId!,
             publicSlug: slug,
             publicName: dto.publicName.trim(),
+            titleColor: dto.titleColor?.toLowerCase(),
             publicDescription: clean(dto.publicDescription),
             status: dto.status,
             orderingEnabled: dto.orderingEnabled,
@@ -122,6 +123,7 @@ export class StorefrontService {
           update: {
             publicSlug: slug,
             publicName: dto.publicName.trim(),
+            titleColor: dto.titleColor?.toLowerCase(),
             publicDescription: clean(dto.publicDescription),
             status: dto.status,
             orderingEnabled: dto.orderingEnabled,
@@ -912,6 +914,7 @@ export class StorefrontService {
     return {
       slug: storefront.publicSlug,
       name: storefront.publicName,
+      titleColor: storefront.titleColor || '#000000',
       description: storefront.publicDescription,
       orderingEnabled: storefront.orderingEnabled,
       paymentMethods: [

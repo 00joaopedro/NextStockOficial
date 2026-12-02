@@ -1424,6 +1424,7 @@ model Storefront {
   publicSlug        String                   @unique @map("public_slug")
   status            StorefrontStatus         @default(draft)
   publicName        String                   @map("public_name")
+  titleColor        String                   @default("#000000") @map("title_color") @db.VarChar(7)
   publicDescription String?                  @map("public_description")
   orderingEnabled   Boolean                  @default(false) @map("ordering_enabled")
   pickupEnabled     Boolean                  @default(true) @map("pickup_enabled")
