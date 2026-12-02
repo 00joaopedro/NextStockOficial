@@ -497,4 +497,76 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
       ).titleColor,
     ).toBe('#000000');
   });
+  it('mantém endereço antigo sem expiração e permite remover links preservando pedidos', async () => {
+    const entry = (await createOrder()).json().order;
+    const service = new StorefrontService(
+      prisma as any,
+      new TenantContextService(prisma as any, {} as any),
+      {} as any,
+      storage,
+      new AuditOutboxService(prisma as any),
+    );
+    const oldSlug = fixture.store.publicSlug;
+    const newSlug = oldSlug + '-nova';
+    const dto = {
+      branchId: fixture.branch.id,
+      publicSlug: newSlug,
+      publicName: 'Loja nova',
+      status: StorefrontStatus.active,
+      orderingEnabled: true,
+      pickupEnabled: true,
+      deliveryEnabled: false,
+    };
+    await service.upsertAdmin(admin, dto);
+    expect(
+      (
+        await prisma!.storefrontSlugRedirect.findUniqueOrThrow({
+          where: { oldSlug },
+        })
+      ).expiresAt,
+    ).toBeNull();
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/public/storefronts/' + oldSlug,
+        })
+      ).statusCode,
+    ).toBe(200);
+    await service.deleteAlias(admin, oldSlug);
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/public/storefronts/' + oldSlug,
+        })
+      ).statusCode,
+    ).toBe(404);
+    await service.deletePublicLink(admin);
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/public/storefronts/' + newSlug,
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      await prisma!.order.count({
+        where: { publicReference: entry.reference },
+      }),
+    ).toBe(1);
+    await service.upsertAdmin(admin, {
+      ...dto,
+      publicSlug: newSlug + '-recriada',
+    });
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/public/storefronts/' + newSlug,
+        })
+      ).statusCode,
+    ).toBe(404);
+  });
 });

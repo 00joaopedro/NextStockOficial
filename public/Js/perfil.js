@@ -232,16 +232,38 @@
     el.storefrontTitlePreview.textContent = clean(el.storefrontName.value) || "Nome da loja";
     el.storefrontTitlePreview.style.color = /^#[0-9a-f]{6}$/i.test(el.storefrontTitleColor.value) ? el.storefrontTitleColor.value : "#000000";
   }
+  function normalizeStorefrontAddress(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+  function previewStorefrontAddress() {
+    const slug = normalizeStorefrontAddress(el.storefrontSlug.value || el.storefrontName.value);
+    $('storefrontLinkPreview').textContent = slug ? new URL('/loja/' + slug, location.origin).href : 'Informe o nome da loja para sugerir o endereço.';
+  }
   async function loadStorefront() {
     if (!state.canManage) return;
     const data = await api("/api/storefront");
     state.storefront = data.storefront;
     state.storefrontLoaded = true;
     const store = state.storefront;
+    $('storefrontAliases').replaceChildren();
+    for (const alias of data.aliases || []) {
+      const row = document.createElement('p'); row.textContent = 'Endereço antigo: ' + alias.oldSlug + ' ';
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary'; button.textContent = 'Remover endereço antigo'; button.disabled = state.preview;
+      button.addEventListener('click', async () => {
+        if (state.busy || state.preview || !confirm('Remover este endereço antigo?')) return;
+        busy(true); button.disabled = true;
+        try { await api('/api/storefront/aliases/' + encodeURIComponent(alias.oldSlug), { method: 'DELETE' }); await loadStorefront(); }
+        catch (error) { message(error.message, 'error'); button.disabled = false; }
+        finally { busy(false); }
+      });
+      row.append(button); $('storefrontAliases').append(row);
+    }
     el.storefrontName.value = store?.publicName || clean(el.company.value);
     el.storefrontTitleColor.value = /^#[0-9a-f]{6}$/i.test(store?.titleColor || "") ? store.titleColor : "#000000";
     renderStorefrontTitlePreview();
     el.storefrontSlug.value = store?.publicSlug || "";
+    previewStorefrontAddress();
+    $("deleteStorefrontLink").hidden = !store;
     el.storefrontStatus.value = store?.status || "draft";
     el.storefrontFulfillment.value = store?.pickupEnabled && store?.deliveryEnabled ? "both" : store?.deliveryEnabled ? "delivery" : "pickup";
     el.storefrontLink.value = store ? new URL("/loja/" + encodeURIComponent(store.publicSlug), location.origin).href : "";
@@ -249,7 +271,7 @@
     if (store) el.storefrontOpen.href = el.storefrontLink.value;
     el.storefrontDetails.hidden = !store;
     el.storefrontMessage.textContent = store?.status === "active" ? "Loja publicada. Os clientes verão os produtos marcados abaixo." : "A loja pública está em rascunho ou pausada.";
-    if (store) await loadStorefrontProducts();
+    if (store) { el.storefrontMessage.textContent = data.publicAvailability?.message || el.storefrontMessage.textContent; await loadStorefrontProducts(); }
     permissions();
   }
 
@@ -262,7 +284,7 @@
       await api("/api/storefront", {
         method: "POST", body: JSON.stringify({
           branchId: state.selectedBranch.id, publicName: clean(el.storefrontName.value), titleColor: el.storefrontTitleColor.value,
-          publicSlug: clean(el.storefrontSlug.value), status: el.storefrontStatus.value,
+          publicSlug: normalizeStorefrontAddress(el.storefrontSlug.value || el.storefrontName.value), status: el.storefrontStatus.value,
           publicDescription: state.storefront?.publicDescription || undefined,
           orderingEnabled: true, pickupEnabled: fulfillment !== "delivery", deliveryEnabled: fulfillment !== "pickup",
         }),
@@ -825,7 +847,16 @@
   async function savePaymentRoute() { busy(true); try { await api("/api/payments/routing",{method:"POST",body:JSON.stringify({method:el.routeMethod.value,context:el.routeContext.value,connectionId:el.routeConnection.value})});await loadPaymentConfiguration();message("Preferência de processamento salva.","success"); } finally { busy(false); } }
 
   function run(action) { return () => action().catch((error) => { message(error.message, "error"); busy(false); }); }
-  el.storefrontName.addEventListener("input", renderStorefrontTitlePreview);
+  el.storefrontName.addEventListener("input", () => { renderStorefrontTitlePreview(); previewStorefrontAddress(); });
+  el.storefrontSlug.addEventListener("input", previewStorefrontAddress);
+  $('deleteStorefrontLink').addEventListener('click', async () => {
+    if (state.busy || state.preview || !state.canManage || !state.storefront) return;
+    if (!confirm('Excluir o link público e seus endereços antigos? Produtos, pedidos e comprovantes serão preservados.')) return;
+    busy(true);
+    try { await api('/api/storefront', { method: 'DELETE' }); await loadStorefront(); message('Link público excluído.', 'success'); }
+    catch (error) { message(error.message, 'error'); }
+    finally { busy(false); }
+  });
   el.storefrontTitleColor.addEventListener("input", renderStorefrontTitlePreview);
   $("changeStorefrontTitleColor").addEventListener("click", () => { el.storefrontTitleColor.click(); });
   $("resetStorefrontTitleColor").addEventListener("click", () => { el.storefrontTitleColor.value = "#000000"; renderStorefrontTitlePreview(); });

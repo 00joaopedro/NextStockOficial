@@ -38,11 +38,18 @@
   }
   async function api(path, options = {}) {
     const multipart = options.body instanceof FormData;
-    const response = await fetch(`/api/public/storefronts/${encodeURIComponent(slug)}${path}`, {
-      credentials: 'omit', cache: 'no-store', ...options,
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    let response;
+    let data;
+    try { response = await fetch(`/api/public/storefronts/${encodeURIComponent(slug)}${path}`, {
+      credentials: 'omit', cache: 'no-store', ...options, signal: controller.signal,
       headers: { ...(!multipart ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) },
     });
-    const data = await response.json().catch(() => ({}));
+      data = await response.json().catch(error => { if (controller.signal.aborted) throw error; return {}; });
+    } catch (error) {
+      throw new Error(error.name === 'AbortError' ? 'A conexão demorou demais. Tente novamente.' : 'Não foi possível conectar à loja. Tente novamente.');
+    } finally { clearTimeout(timeout); }
     if (!response.ok) {
       const error = new Error(Array.isArray(data.message) ? data.message.join(' ') : data.message || 'Não foi possível concluir.');
       error.status = response.status;
@@ -67,6 +74,7 @@
       if (!reset && nextCursor) query.set('cursor', nextCursor);
       const data = await api('/products?' + query);
       store = data.store;
+      $('retryStore').hidden = true;
       $('storeName').textContent = store.name;
       $('storeName').style.color = /^#[0-9a-f]{6}$/i.test(store.titleColor || '') ? store.titleColor : '#000000';
       $('storeDescription').textContent = store.description || '';
@@ -83,7 +91,7 @@
       updateAddress();
       renderCart();
       setMessage(data.products.length ? '' : 'Nenhum produto publicado.');
-    } catch (error) { setMessage(error.message, true); }
+    } catch (error) { $('storeName').textContent = store?.name || 'Loja indisponível'; setMessage(error.message, true); $('retryStore').hidden = false; }
   }
   function renderProduct(product) {
     const card = text('article', '', 'product');
@@ -333,6 +341,7 @@
   $('cartButton').addEventListener('click', () => { $('cartDialog').showModal(); renderCart(); });
   $('ordersButton').addEventListener('click', () => { loadOrders().catch(error => setMessage(error.message, true)); $('ordersPanel').scrollIntoView({ behavior: 'smooth' }); });
   $('loadOrders').addEventListener('click', () => loadOrders().catch(error => setMessage(error.message, true)));
+  $('retryStore').addEventListener('click', () => load(true));
   $('searchButton').addEventListener('click', () => load(true));
   $('moreButton').addEventListener('click', () => load(false));
   $('fulfillment').addEventListener('change', updateAddress);

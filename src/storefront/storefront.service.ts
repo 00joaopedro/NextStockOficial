@@ -67,7 +67,35 @@ export class StorefrontService {
     const storefront = await this.prisma.storefront.findUnique({
       where: { branchId: context.branchId! },
     });
-    return { ok: true, storefront };
+    const publicAvailability = {
+      available: false,
+      message: 'Configure e publique a loja para disponibilizar o link.',
+    };
+    if (storefront?.status === StorefrontStatus.active) {
+      const entitlement = await this.billing.forTenant(context.tenantId);
+      publicAvailability.available =
+        entitlement.allowed &&
+        !!entitlement.subscription &&
+        process.env.STOREFRONT_PUBLIC_READ_ENABLED !== 'false' &&
+        context.mode !== SystemMode.visualizacao;
+      publicAvailability.message = publicAvailability.available
+        ? 'Loja disponível para clientes.'
+        : 'Link indisponível: confira a assinatura, o modo de visualização e a liberação da loja pública.';
+    }
+    const aliases =
+      storefront && storefront.status !== StorefrontStatus.archived
+        ? await this.prisma.storefrontSlugRedirect.findMany({
+            where: { storefrontId: storefront.id },
+            select: { oldSlug: true },
+          })
+        : [];
+    return {
+      ok: true,
+      storefront:
+        storefront?.status === StorefrontStatus.archived ? null : storefront,
+      publicAvailability,
+      aliases,
+    };
   }
 
   async upsertAdmin(
@@ -78,29 +106,44 @@ export class StorefrontService {
     const context = await this.adminContext(user, selectedBranchId, true);
     if (dto.branchId !== context.branchId)
       throw new ForbiddenException('A filial deve ser a filial autenticada.');
-    const slug = normalizePublicSlug(dto.publicSlug);
+    const slug = normalizePublicSlug(dto.publicSlug || dto.publicName || '');
     if (!assertPublicSlug(slug))
-      throw new BadRequestException('Slug publico invalido ou reservado.');
+      throw new BadRequestException(
+        'Informe um endereço de 3 a 63 caracteres com letras ou números. Esse nome pode estar reservado.',
+      );
     if (!dto.pickupEnabled && !dto.deliveryEnabled)
       throw new BadRequestException('Habilite retirada ou entrega.');
     if (dto.status === StorefrontStatus.active && !dto.orderingEnabled)
       throw new BadRequestException('Uma vitrine ativa deve aceitar pedidos.');
-    const existing = await this.prisma.storefront.findUnique({
-      where: { branchId: context.branchId! },
-    });
     try {
       const storefront = await this.prisma.$transaction(async (tx) => {
-        if (existing && existing.publicSlug !== slug) {
+        // Serialize namespace changes across primary links and aliases.
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(836529841::bigint)`;
+        const existing = await tx.storefront.findUnique({
+          where: { branchId: context.branchId! },
+        });
+        const alias = await tx.storefrontSlugRedirect.findUnique({
+          where: { oldSlug: slug },
+        });
+        if (alias && alias.storefrontId !== existing?.id)
+          throw new ConflictException(
+            'Este endereço pertence a outra loja. Escolha outro nome.',
+          );
+        if (
+          existing &&
+          existing.status !== StorefrontStatus.archived &&
+          existing.publicSlug !== slug
+        ) {
           await tx.storefrontSlugRedirect.upsert({
             where: { oldSlug: existing.publicSlug },
             create: {
               storefrontId: existing.id,
               oldSlug: existing.publicSlug,
-              expiresAt: new Date(Date.now() + 180 * 86400000),
+              expiresAt: null,
             },
             update: {
               storefrontId: existing.id,
-              expiresAt: new Date(Date.now() + 180 * 86400000),
+              expiresAt: null,
             },
           });
         }
@@ -142,9 +185,64 @@ export class StorefrontService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       )
-        throw new ConflictException('Slug publico ja esta em uso.');
+        throw new ConflictException(
+          'Este endereço já está em uso. Escolha outro nome.',
+        );
       throw error;
     }
+  }
+
+  async deleteAlias(
+    user: AuthenticatedUser | undefined,
+    alias: string,
+    selectedBranchId?: string,
+  ) {
+    const context = await this.adminContext(user, selectedBranchId, true);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(836529841::bigint)`;
+      const store = await tx.storefront.findUnique({
+        where: { branchId: context.branchId! },
+      });
+      if (store)
+        await tx.storefrontSlugRedirect.deleteMany({
+          where: {
+            storefrontId: store.id,
+            oldSlug: normalizePublicSlug(alias),
+          },
+        });
+    });
+    return { ok: true };
+  }
+  async deletePublicLink(
+    user: AuthenticatedUser | undefined,
+    selectedBranchId?: string,
+  ) {
+    const context = await this.adminContext(user, selectedBranchId, true);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(836529841::bigint)`;
+      const store = await tx.storefront.findUnique({
+        where: { branchId: context.branchId! },
+      });
+      if (!store || store.status === StorefrontStatus.archived) return;
+      await tx.storefrontSlugRedirect.deleteMany({
+        where: { storefrontId: store.id },
+      });
+      await tx.storefront.update({
+        where: { id: store.id },
+        data: { status: StorefrontStatus.archived, orderingEnabled: false },
+      });
+      await this.auditOutbox.enqueue(tx, {
+        operationId: `storefront:delete:${store.id}:${Date.now()}`,
+        eventType: 'storefront.link_deleted',
+        action: 'delete_public_link',
+        outcome: AuditOutcome.SUCCESS,
+        tenantId: context.tenantId,
+        branchId: context.branchId!,
+        targetType: 'storefront',
+        targetId: store.id,
+      });
+    });
+    return { ok: true };
   }
 
   async listAdminProducts(
@@ -195,7 +293,7 @@ export class StorefrontService {
     });
     if (!product)
       throw new NotFoundException('Produto nao encontrado nesta filial.');
-    const slug = normalizePublicSlug(dto.publicSlug);
+    const slug = normalizePublicSlug(dto.publicSlug || dto.publicName || '');
     if (!assertPublicSlug(slug))
       throw new BadRequestException('Slug de produto invalido ou reservado.');
     if (
