@@ -286,6 +286,152 @@ export class SupabaseStorageService {
     };
   }
 
+  async uploadOrderReceipt(input: {
+    tenantId: string;
+    branchId: string;
+    orderId: string;
+    file: UploadFile;
+  }) {
+    if (!this.quotas || !this.storedFiles || !this.scanner) {
+      throw new ServiceUnavailableException(
+        'Armazenamento de comprovantes indisponível.',
+      );
+    }
+    const file = input.file;
+    if (!file?.buffer?.length || file.buffer.length > 5 * 1024 * 1024) {
+      throw new BadRequestException('Envie um comprovante de até 5 MB.');
+    }
+    if (
+      !['image/jpeg', 'image/png', 'application/pdf'].includes(
+        file.mimetype || '',
+      )
+    ) {
+      throw new BadRequestException('Use um comprovante JPEG, PNG ou PDF.');
+    }
+    if (
+      file.mimetype === 'image/jpeg' &&
+      !file.buffer.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))
+    ) {
+      throw new BadRequestException('Conteúdo JPEG inválido.');
+    }
+    if (
+      file.mimetype === 'image/png' &&
+      !file.buffer
+        .subarray(0, 8)
+        .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    ) {
+      throw new BadRequestException('Conteúdo PNG inválido.');
+    }
+    const bucket = this.getExpenseFilesBucket();
+    await this.assertReceiptBucketPrivate(bucket);
+    const isPdf = file.mimetype === 'application/pdf';
+    let buffer: Buffer;
+    let mimeType: string;
+    let scanStatus: StoredFileScanStatus;
+    let reservation: Awaited<ReturnType<UploadQuotaService['reserve']>>;
+    const storagePath = `${input.tenantId}/${input.branchId}/order-receipts/${input.orderId}/${randomUUID()}.${isPdf ? 'pdf' : 'webp'}`;
+    if (isPdf) {
+      this.assertFileSignature(file, ExpenseFileType.pdf);
+      scanStatus = await this.scanner.classify({
+        mimeType: file.mimetype!,
+        buffer: file.buffer,
+        originalName: 'comprovante.pdf',
+      });
+      if (
+        [StoredFileScanStatus.INFECTED, StoredFileScanStatus.REJECTED].includes(
+          scanStatus as never,
+        )
+      ) {
+        throw new BadRequestException(
+          'O comprovante não foi aceito pela verificação de segurança.',
+        );
+      }
+      buffer = file.buffer;
+      mimeType = file.mimetype!;
+      reservation = await this.quotas.reserve({
+        tenantId: input.tenantId,
+        branchId: input.branchId,
+        incomingBytes: buffer.length,
+        incomingFiles: 1,
+        idempotencyKey: randomUUID(),
+        objectKeys: [storagePath],
+      });
+    } else {
+      const prepared = await this.prepareImage(input, [storagePath], 1);
+      reservation = prepared.reservation ?? null;
+      buffer = prepared.optimized.full.buffer;
+      mimeType = prepared.optimized.full.mimeType;
+      scanStatus = StoredFileScanStatus.NOT_REQUIRED;
+    }
+    try {
+      await this.uploadPrivateBuffer(bucket, storagePath, buffer, mimeType);
+      const storedFile = await this.storedFiles.register({
+        tenantId: input.tenantId,
+        branchId: input.branchId,
+        module: 'order-receipts',
+        targetType: 'order',
+        targetId: input.orderId,
+        bucket,
+        storagePath,
+        originalName: isPdf ? 'comprovante.pdf' : 'comprovante.webp',
+        mimeType,
+        buffer,
+        visibility: StoredFileVisibility.SIGNED_ONLY,
+        scanStatus,
+        quotaReservationId: reservation?.id,
+      });
+      if (reservation) await this.quotas.confirm(reservation.id);
+      return storedFile;
+    } catch (error) {
+      if (reservation)
+        await this.quotas.requireReconciliation(reservation.id, error);
+      throw error;
+    }
+  }
+
+  async getOrderReceiptUrl(file: {
+    bucket: string;
+    storagePath: string;
+    scanStatus: StoredFileScanStatus;
+    mimeType?: string;
+  }) {
+    if (
+      file.scanStatus === StoredFileScanStatus.INFECTED ||
+      file.scanStatus === StoredFileScanStatus.REJECTED
+    ) {
+      throw new ServiceUnavailableException(
+        'Comprovante rejeitado pela verificação de segurança.',
+      );
+    }
+    await this.assertReceiptBucketPrivate(file.bucket);
+    await this.storedFiles?.assertDownloadable(file.storagePath);
+    return this.createSignedUrl(
+      file.bucket,
+      file.storagePath,
+      file.mimeType === 'application/pdf'
+        ? 'comprovante.pdf'
+        : 'comprovante.webp',
+    );
+  }
+
+  async removeOrderReceiptFile(storagePath: string) {
+    const result = await this.supabase.admin.storage
+      .from(this.getExpenseFilesBucket())
+      .remove([storagePath]);
+    if (result.error)
+      throw new ServiceUnavailableException('Limpeza do comprovante pendente.');
+    await this.storedFiles?.markDeleted([storagePath]);
+  }
+
+  private async assertReceiptBucketPrivate(bucket: string) {
+    const result = await this.supabase.admin.storage.getBucket(bucket);
+    if (result.error || !result.data || result.data.public) {
+      throw new ServiceUnavailableException(
+        'Comprovantes exigem um bucket de arquivos privado.',
+      );
+    }
+  }
+
   async getPetPhotoUrl(storagePath?: string | null) {
     if (!storagePath) {
       return null;
@@ -321,7 +467,7 @@ export class SupabaseStorageService {
     }
 
     await Promise.all(
-      paths.map((path) => this.storedFiles?.assertDownloadable(path)),
+      paths.map(async (path) => this.storedFiles?.assertDownloadable(path)),
     );
 
     const { data, error } = await this.supabase.admin.storage
@@ -337,7 +483,7 @@ export class SupabaseStorageService {
       if (item.path && item.signedUrl) urls.set(item.path, item.signedUrl);
     }
 
-    await Promise.all(paths.map((path) => this.storedFiles?.touch(path)));
+    await Promise.all(paths.map(async (path) => this.storedFiles?.touch(path)));
     return urls;
   }
 
@@ -376,7 +522,7 @@ export class SupabaseStorageService {
     }
 
     await Promise.all(
-      paths.map((path) => this.storedFiles?.assertDownloadable(path)),
+      paths.map(async (path) => this.storedFiles?.assertDownloadable(path)),
     );
 
     const { data, error } = await this.supabase.admin.storage
@@ -390,7 +536,7 @@ export class SupabaseStorageService {
     for (const item of data ?? []) {
       if (item.path && item.signedUrl) urls.set(item.path, item.signedUrl);
     }
-    await Promise.all(paths.map((path) => this.storedFiles?.touch(path)));
+    await Promise.all(paths.map(async (path) => this.storedFiles?.touch(path)));
     return urls;
   }
 
@@ -893,11 +1039,18 @@ export class SupabaseStorageService {
     );
   }
 
-  private async createSignedUrl(bucket: string, storagePath: string) {
+  private async createSignedUrl(
+    bucket: string,
+    storagePath: string,
+    downloadName?: string,
+  ) {
     const ttl = this.signedUrlTtl();
-    const { data, error } = await this.supabase.admin.storage
-      .from(bucket)
-      .createSignedUrl(storagePath, ttl);
+    const target = this.supabase.admin.storage.from(bucket);
+    const { data, error } = downloadName
+      ? await target.createSignedUrl(storagePath, ttl, {
+          download: downloadName,
+        })
+      : await target.createSignedUrl(storagePath, ttl);
 
     if (error || !data?.signedUrl) {
       throw new InternalServerErrorException(

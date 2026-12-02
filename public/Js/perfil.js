@@ -1,6 +1,10 @@
 (function () {
   const state = {
     user: null,
+    pix: null,
+    pixLoaded: false,
+    storefront: null,
+    storefrontLoaded: false,
     selectedBranch: null,
     canManage: false,
     preview: false,
@@ -38,6 +42,18 @@
     productionTestRefundPanel: $("productionTestRefundPanel"), productionTestRefundBtn: $("productionTestRefundBtn"), productionTestRefundDescription: $("productionTestRefundDescription"),
     productionTestRefundDiagnosticAccessPanel: $("productionTestRefundDiagnosticAccessPanel"),
     productionTestRefundDiagnosticBtn: $("productionTestRefundDiagnosticBtn"), productionTestRefundDiagnosticPanel: $("productionTestRefundDiagnosticPanel"), productionTestRefundDiagnosticOutput: $("productionTestRefundDiagnosticOutput"), copyProductionTestRefundDiagnosticBtn: $("copyProductionTestRefundDiagnosticBtn"),
+    storefrontTitleColor: $("storefrontTitleColor"), storefrontTitlePreview: $("storefrontTitlePreview"),
+    storefrontPanel: $("storefrontPanel"), storefrontForm: $("storefrontForm"),
+    storefrontName: $("storefrontName"), storefrontSlug: $("storefrontSlug"), storefrontStatus: $("storefrontStatus"),
+    storefrontFulfillment: $("storefrontFulfillment"), storefrontSave: $("saveStorefrontBtn"),
+    storefrontMessage: $("storefrontStatusMessage"), storefrontLink: $("storefrontLink"),
+    storefrontCopy: $("copyStorefrontLinkBtn"), storefrontOpen: $("openStorefrontLink"),
+    storefrontDetails: $("storefrontProductDetails"), storefrontProducts: $("storefrontProducts"),
+    pixPanel: $("pixSettingsPanel"), pixStatus: $("pixSettingsStatus"), pixSummary: $("pixSettingsSummary"),
+    pixForm: $("pixSettingsForm"), pixType: $("pixKeyType"), pixKey: $("pixKey"),
+    pixName: $("pixReceiverName"), pixCity: $("pixReceiverCity"),
+    pixEdit: $("editPixSettingsBtn"), pixSave: $("savePixSettingsBtn"), pixDelete: $("deletePixSettingsBtn"),
+    pixReload: $("reloadPixSettingsBtn"), pixCancel: $("cancelPixSettingsBtn"),
     cancellationPanel: $("subscriptionCancellationPanel"), cancellationTitle: $("subscriptionCancellationTitle"),
     cancellationDescription: $("subscriptionCancellationDescription"), cancelSubscription: $("cancelSubscriptionBtn"),
   };
@@ -161,6 +177,16 @@
   function busy(value) { state.busy = value; permissions(); }
   function permissions() {
     const blocked = state.busy || state.preview;
+    el.storefrontPanel.hidden = !state.canManage;
+    for (const control of el.storefrontForm.elements) control.disabled = blocked || !state.canManage || !state.storefrontLoaded;
+    for (const control of el.storefrontProducts.querySelectorAll("input")) control.disabled = blocked || !state.canManage;
+    el.storefrontCopy.disabled = !state.storefront?.publicSlug;
+    el.pixPanel.hidden = !state.canManage;
+    const pixBlocked = blocked || !state.canManage || !state.pixLoaded;
+    [el.pixType, el.pixKey, el.pixName, el.pixCity, el.pixSave, el.pixEdit].forEach((control) => { control.disabled = pixBlocked; });
+    el.pixDelete.disabled = pixBlocked || !state.pix;
+    el.pixReload.disabled = state.busy || !state.canManage;
+    el.pixCancel.disabled = state.busy;
     el.saveProfile.disabled = blocked;
     el.saveCompany.disabled = blocked || !state.canManage;
     el.addMachine.disabled = blocked || !state.canManage;
@@ -202,6 +228,162 @@
     el.email.value = data.company?.email || "";
     el.contact.value = data.company?.contato || "";
   }
+  function renderStorefrontTitlePreview() {
+    el.storefrontTitlePreview.textContent = clean(el.storefrontName.value) || "Nome da loja";
+    el.storefrontTitlePreview.style.color = /^#[0-9a-f]{6}$/i.test(el.storefrontTitleColor.value) ? el.storefrontTitleColor.value : "#000000";
+  }
+  async function loadStorefront() {
+    if (!state.canManage) return;
+    const data = await api("/api/storefront");
+    state.storefront = data.storefront;
+    state.storefrontLoaded = true;
+    const store = state.storefront;
+    el.storefrontName.value = store?.publicName || clean(el.company.value);
+    el.storefrontTitleColor.value = /^#[0-9a-f]{6}$/i.test(store?.titleColor || "") ? store.titleColor : "#000000";
+    renderStorefrontTitlePreview();
+    el.storefrontSlug.value = store?.publicSlug || "";
+    el.storefrontStatus.value = store?.status || "draft";
+    el.storefrontFulfillment.value = store?.pickupEnabled && store?.deliveryEnabled ? "both" : store?.deliveryEnabled ? "delivery" : "pickup";
+    el.storefrontLink.value = store ? new URL("/loja/" + encodeURIComponent(store.publicSlug), location.origin).href : "";
+    el.storefrontOpen.hidden = !store;
+    if (store) el.storefrontOpen.href = el.storefrontLink.value;
+    el.storefrontDetails.hidden = !store;
+    el.storefrontMessage.textContent = store?.status === "active" ? "Loja publicada. Os clientes verão os produtos marcados abaixo." : "A loja pública está em rascunho ou pausada.";
+    if (store) await loadStorefrontProducts();
+    permissions();
+  }
+
+  async function saveStorefront(event) {
+    event.preventDefault();
+    if (state.busy || state.preview || !state.canManage || !state.storefrontLoaded) return;
+    busy(true);
+    try {
+      const fulfillment = el.storefrontFulfillment.value;
+      await api("/api/storefront", {
+        method: "POST", body: JSON.stringify({
+          branchId: state.selectedBranch.id, publicName: clean(el.storefrontName.value), titleColor: el.storefrontTitleColor.value,
+          publicSlug: clean(el.storefrontSlug.value), status: el.storefrontStatus.value,
+          publicDescription: state.storefront?.publicDescription || undefined,
+          orderingEnabled: true, pickupEnabled: fulfillment !== "delivery", deliveryEnabled: fulfillment !== "pickup",
+        }),
+      });
+      await loadStorefront();
+      message("Configuração da loja pública salva.", "success");
+    } finally { busy(false); }
+  }
+
+  async function loadStorefrontProducts() {
+    const data = await api("/api/storefront/products");
+    el.storefrontProducts.replaceChildren();
+    for (const product of data.products) {
+      const listing = product.storefrontListings?.[0];
+      const label = document.createElement("label");
+      label.className = "payment-item";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = listing?.isPublished === true;
+      checkbox.disabled = state.preview;
+      const name = document.createElement("span");
+      name.textContent = product.name;
+      label.append(checkbox, name);
+      checkbox.addEventListener("change", async () => {
+        if (state.busy || state.preview || !state.canManage) return;
+        const publish = checkbox.checked;
+        busy(true);
+        try {
+          await api("/api/storefront/products", {
+            method: "PATCH", body: JSON.stringify({
+              productId: product.id, publicSlug: listing?.publicSlug || "produto-" + product.id,
+              isPublished: publish, availableForOnlineOrder: publish,
+              minimumOrderQuantity: listing?.minimumOrderQuantity || 1,
+              maximumOrderQuantity: listing?.maximumOrderQuantity || undefined,
+              publicName: listing?.publicName || undefined,
+              publicDescription: listing?.publicDescription || undefined,
+              sortOrder: listing?.sortOrder || 0,
+            }),
+          });
+          message(publish ? "Produto publicado." : "Produto retirado da loja pública.", "success");
+        } catch (error) { checkbox.checked = !publish; message(error.message, "error"); }
+        finally { busy(false); }
+      });
+      el.storefrontProducts.append(label);
+    }
+  }
+
+  function renderPixSettings() {
+    const pix = state.pix;
+    el.pixForm.hidden = true;
+    el.pixEdit.textContent = pix ? "Editar chave Pix" : "Cadastrar chave Pix";
+    el.pixType.value = pix?.keyType || "CPF";
+    el.pixKey.value = pix?.key || "";
+    el.pixName.value = pix?.receiverName || "";
+    el.pixCity.value = pix?.receiverCity || "";
+    el.pixSummary.textContent = pix ? `${pix.key} · ${pix.receiverName} · ${pix.receiverCity}` : "";
+    $("pixBranchLabel").textContent = `Uma chave por filial. Filial atual: ${state.selectedBranch?.name || "selecionada"}.`;
+    el.pixStatus.textContent = pix ? "Chave Pix cadastrada." : "Nenhuma chave Pix cadastrada.";
+    permissions();
+  }
+
+  async function loadPixSettings() {
+    if (!state.canManage) return;
+    state.pixLoaded = false;
+    permissions();
+    try {
+      const data = await api("/api/profile/pix");
+      state.pix = data.pix;
+      state.pixLoaded = true;
+      renderPixSettings();
+    } catch (error) {
+      el.pixForm.hidden = true;
+      el.pixSummary.textContent = "";
+      el.pixStatus.textContent = "Não foi possível carregar a chave Pix. Clique em Atualizar para tentar novamente.";
+      throw error;
+    }
+  }
+
+  async function savePixSettings(event) {
+    event.preventDefault();
+    if (state.busy || !state.pixLoaded || state.preview || !state.canManage) return;
+    busy(true);
+    try {
+      const data = await api("/api/profile/pix", {
+        method: "PATCH",
+        body: JSON.stringify({
+          keyType: el.pixType.value, key: el.pixKey.value.trim(),
+          receiverName: clean(el.pixName.value), receiverCity: clean(el.pixCity.value),
+          revision: state.pix?.revision || null,
+        }),
+      });
+      state.pix = data.pix;
+      renderPixSettings();
+      message("Chave Pix salva.", "success");
+    } catch (error) {
+      if (error.status === 409) await loadPixSettings();
+      message(error.message, "error");
+      el.pixStatus.textContent = error.message;
+    } finally {
+      busy(false);
+    }
+  }
+
+  async function deletePixSettings() {
+    if (state.busy || !state.pixLoaded || !state.pix || state.preview || !state.canManage) return;
+    if (!confirm("Excluir a chave Pix desta filial?")) return;
+    busy(true);
+    try {
+      await api("/api/profile/pix", { method: "DELETE", body: JSON.stringify({ revision: state.pix.revision }) });
+      state.pix = null;
+      renderPixSettings();
+      message("Chave Pix excluída.", "success");
+    } catch (error) {
+      if (error.status === 409) await loadPixSettings();
+      message(error.message, "error");
+      el.pixStatus.textContent = error.message;
+    } finally {
+      busy(false);
+    }
+  }
+
   async function loadProductionTestCapability() {
     if (!el.productionTestPanel) return;
     const data = await api("/api/billing/production-test-capability");
@@ -549,6 +731,7 @@
     finally { busy(false); }
   }
   async function saveCompany() {
+    if (!el.company.reportValidity()) return;
     busy(true);
     try {
       await api("/api/profile/company", { method: "PATCH", body: JSON.stringify({
@@ -642,6 +825,24 @@
   async function savePaymentRoute() { busy(true); try { await api("/api/payments/routing",{method:"POST",body:JSON.stringify({method:el.routeMethod.value,context:el.routeContext.value,connectionId:el.routeConnection.value})});await loadPaymentConfiguration();message("Preferência de processamento salva.","success"); } finally { busy(false); } }
 
   function run(action) { return () => action().catch((error) => { message(error.message, "error"); busy(false); }); }
+  el.storefrontName.addEventListener("input", renderStorefrontTitlePreview);
+  el.storefrontTitleColor.addEventListener("input", renderStorefrontTitlePreview);
+  $("changeStorefrontTitleColor").addEventListener("click", () => { el.storefrontTitleColor.click(); });
+  $("resetStorefrontTitleColor").addEventListener("click", () => { el.storefrontTitleColor.value = "#000000"; renderStorefrontTitlePreview(); });
+  el.storefrontForm.addEventListener("submit", (event) => { saveStorefront(event).catch((error) => message(error.message, "error")); });
+  el.storefrontCopy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(el.storefrontLink.value); message("Link da loja copiado.", "success"); }
+    catch { el.storefrontLink.focus(); el.storefrontLink.select(); message("Selecione e copie o link da loja."); }
+  });
+  el.pixEdit.addEventListener("click", () => {
+    if (state.busy || state.preview || !state.canManage || !state.pixLoaded) return;
+    el.pixForm.hidden = false;
+    el.pixKey.focus();
+  });
+  el.pixCancel.addEventListener("click", renderPixSettings);
+  el.pixForm.addEventListener("submit", (event) => { savePixSettings(event).catch((error) => message(error.message, "error")); });
+  el.pixDelete.addEventListener("click", run(deletePixSettings));
+  el.pixReload.addEventListener("click", run(loadPixSettings));
   el.saveProfile.addEventListener("click", run(saveProfile)); el.saveCompany.addEventListener("click", run(saveCompany));
   el.addMachine.addEventListener("click", clearMachine); el.saveMachine.addEventListener("click", run(saveMachine));
   el.deleteMachine.addEventListener("click", run(deleteMachine));
@@ -671,7 +872,7 @@
         loadProductionTestRefundCapability(),
       ];
       const sections = ["perfil", "empresa", "assinatura", "planos", "maquininhas", "configuração de pagamentos", "teste de pagamento", "teste de estorno"];
-      if (state.canManage) { loaders.push(loadServerUsage()); sections.push("uso do servidor"); }
+      if (state.canManage) { loaders.push(loadServerUsage(), loadPixSettings(), loadStorefront()); sections.push("uso do servidor", "chave Pix", "loja pública"); }
       const results = await Promise.allSettled(loaders);
       permissions();
       const failures = results.flatMap((result, index) => result.status === "rejected" ? [{ section: sections[index], error: result.reason }] : []);

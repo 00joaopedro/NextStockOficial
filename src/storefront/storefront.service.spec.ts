@@ -100,8 +100,10 @@ describe('StorefrontService security boundaries', () => {
       store: {
         slug: 'loja-segura',
         name: 'Loja',
+        titleColor: '#000000',
         description: 'Publica',
         orderingEnabled: true,
+        paymentMethods: ['cash'],
         fulfillmentOptions: ['pickup'],
       },
     });

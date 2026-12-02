@@ -1,12 +1,16 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import {
   MachineStatus,
   OrderStatus,
+  OrderSource,
+  AuditOutcome,
+  AuditSeverity,
   OrderPaymentMethod,
   Prisma,
   Role,
@@ -31,7 +35,11 @@ import {
 import { SaleQueryDto } from './dto/sale-query.dto';
 import { InternalReceiptService } from './internal-receipt.service';
 import { sourcesFor } from '../orders/order-status-transitions';
-import { calculateQuantityPriceCents, decimalStockValue, normalizeQuantity } from '../products/quantity.util';
+import {
+  calculateQuantityPriceCents,
+  decimalStockValue,
+  normalizeQuantity,
+} from '../products/quantity.util';
 
 const SALE_INCLUDE = {
   items: { orderBy: { createdAt: 'asc' as const } },
@@ -235,12 +243,14 @@ export class SalesService {
           context.branchId!,
           pricedItems.flatMap((item) =>
             item.productId
-              ? [{
-                  productId: item.productId,
-                  quantity: item.quantity,
-                  quantityDecimal: item.quantityDecimal,
-                  isWeighable: item.isWeighableSnapshot,
-                }]
+              ? [
+                  {
+                    productId: item.productId,
+                    quantity: item.quantity,
+                    quantityDecimal: item.quantityDecimal,
+                    isWeighable: item.isWeighableSnapshot,
+                  },
+                ]
               : [],
           ),
         );
@@ -399,6 +409,16 @@ export class SalesService {
         if (!order) {
           throw new NotFoundException('Pedido nao encontrado.');
         }
+        if (order.source === OrderSource.storefront_guest) {
+          if (context.role !== Role.Admin)
+            throw new ForbiddenException(
+              'Somente administrador confirma pedidos públicos.',
+            );
+          if (dto.paymentMethod && dto.paymentMethod !== order.paymentMethod)
+            throw new BadRequestException(
+              'Preserve a forma de pagamento do pedido público.',
+            );
+        }
         const paymentTarget =
           order.status === OrderStatus.delivered
             ? OrderStatus.delivered
@@ -414,6 +434,16 @@ export class SalesService {
             branchId: context.branchId!,
             deletedAt: null,
             status: { in: paymentSources },
+            ...(order.source === OrderSource.storefront_guest &&
+            order.status !== OrderStatus.delivered
+              ? {
+                  stockRestoredAt: null,
+                  OR: [
+                    { reservationExpiresAt: null },
+                    { reservationExpiresAt: { gt: new Date() } },
+                  ],
+                }
+              : {}),
           },
           data: {
             status: paymentTarget,
@@ -553,6 +583,22 @@ export class SalesService {
           include: SALE_INCLUDE,
         });
 
+        if (order.source === OrderSource.storefront_guest)
+          await tx.securityAuditEvent.create({
+            data: {
+              eventType: 'order.payment_confirmed',
+              action: 'confirm_order_payment',
+              outcome: AuditOutcome.SUCCESS,
+              severity: AuditSeverity.LOW,
+              actorProfileId: context.userId,
+              actorRole: context.role,
+              tenantId: context.tenantId,
+              branchId: context.branchId!,
+              targetType: 'order',
+              targetId: order.id,
+              metadata: { saleId: created.id, totalCents: order.totalCents },
+            },
+          });
         return created;
       });
 
@@ -897,7 +943,8 @@ export class SalesService {
             productsCents: sale.subtotalCents,
             discountCents: sale.discountCents,
             freightCents: dto.freightCents ?? 0,
-            totalCents: sale.subtotalCents - sale.discountCents + (dto.freightCents ?? 0),
+            totalCents:
+              sale.subtotalCents - sale.discountCents + (dto.freightCents ?? 0),
           },
           payment: {
             method: sale.paymentMethod,
@@ -1052,9 +1099,7 @@ export class SalesService {
     }));
   }
 
-  private normalizeMiscellaneousItems(
-    items: CreateMiscellaneousSaleItemDto[],
-  ) {
+  private normalizeMiscellaneousItems(items: CreateMiscellaneousSaleItemDto[]) {
     return items.map((item) => ({
       amountCents: item.amountCents,
       quantity: item.quantity ?? 1,
@@ -1146,9 +1191,15 @@ export class SalesService {
         quantityDecimal: new Prisma.Decimal(requestedQuantity),
         isWeighableSnapshot: product.isWeighable,
         unitPriceCents: product.salePriceCents,
-        totalPriceCents: calculateQuantityPriceCents(product.salePriceCents, requestedQuantity),
+        totalPriceCents: calculateQuantityPriceCents(
+          product.salePriceCents,
+          requestedQuantity,
+        ),
         unitCostCentsSnapshot: product.costPriceCents,
-        totalCostCentsSnapshot: calculateQuantityPriceCents(product.costPriceCents, requestedQuantity),
+        totalCostCentsSnapshot: calculateQuantityPriceCents(
+          product.costPriceCents,
+          requestedQuantity,
+        ),
       };
     });
   }
@@ -1171,11 +1222,17 @@ export class SalesService {
           tenantId,
           branchId,
           ...(item.isWeighable
-            ? { quantityDecimal: { gte: item.quantityDecimal ?? item.quantity } }
+            ? {
+                quantityDecimal: { gte: item.quantityDecimal ?? item.quantity },
+              }
             : { quantity: { gte: item.quantity } }),
         },
         data: item.isWeighable
-          ? { quantityDecimal: { decrement: item.quantityDecimal ?? item.quantity } }
+          ? {
+              quantityDecimal: {
+                decrement: item.quantityDecimal ?? item.quantity,
+              },
+            }
           : { quantity: { decrement: item.quantity } },
       });
       if (updated.count !== 1) {
@@ -1220,7 +1277,11 @@ export class SalesService {
         'Pagamento com cartao exige uma maquininha ativa da filial.',
       );
     }
-    if (!isCard && paymentMethod !== OrderPaymentMethod.pix && paymentMachineId) {
+    if (
+      !isCard &&
+      paymentMethod !== OrderPaymentMethod.pix &&
+      paymentMachineId
+    ) {
       throw new BadRequestException(
         'Maquininha so pode ser informada para pagamento com Pix ou cartao.',
       );

@@ -23,6 +23,8 @@
     .plans{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.plan{border:1px solid #dbe4ef;border-radius:12px;padding:14px;display:grid;gap:8px}.plan img{width:70px;height:70px;object-fit:contain}.price{font-size:20px;font-weight:900}.usage-meter{height:12px;background:#e6edf5;border-radius:99px;overflow:hidden}.usage-meter span{display:block;height:100%;width:0;background:var(--ok);transition:width .2s}.usage-meter.attention span{background:#d97706}.usage-meter.limit span{background:var(--danger)}
     .machines,.payment-list{display:grid;gap:9px;margin-bottom:14px}.payment-item{border:1px solid #dbe4ef;border-radius:10px;padding:12px}.secret-note{border-left:4px solid var(--cyan);padding:8px 12px;background:#efffff}.secret-note details{margin-top:10px}.secret-note pre{max-width:100%;max-height:280px;overflow:auto;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;background:#071b31;color:#e8ffff;border-radius:8px}.machine{border:1px solid #dbe4ef;border-radius:10px;padding:12px;cursor:pointer}.machine.selected{border-color:var(--cyan);background:#efffff}
     @media(max-width:1000px){.app{grid-template-columns:1fr}#sidebar-container,.sidebar{height:260px}.grid,.plans{grid-template-columns:1fr}main{padding:16px}}@media(max-width:600px){.form-grid{grid-template-columns:1fr}.full{grid-column:auto}.menu li{font-size:16px}}
+    #storefrontProducts label{display:flex;align-items:center;gap:10px}#storefrontProducts input[type="checkbox"]{width:20px;height:20px;flex-shrink:0}
+    .storefront-title-preview{background:#fff;border:1px solid #dbe4ef;border-radius:10px;padding:16px;min-width:0}#storefrontTitlePreview{font-size:clamp(1.25rem,1.1rem + .7vw,1.5rem);line-height:1.3;margin:0;overflow-wrap:anywhere}#storefrontTitleColor{width:64px;height:44px;padding:4px}
   </style>
   <link rel="modulepreload" href="./dist/sidebar.js">
   <link rel="stylesheet" href="/Css/mobile-portrait.css">
@@ -40,12 +42,69 @@
             <div class="form-grid">
               <label class="full">Nome completo<input id="nomeCompleto"></label>
               <label class="full">E-mail de acesso<input id="profileEmail" type="email" readonly></label>
-              <label>Empresa<input id="empresa"></label>
+              <label>Empresa<input id="empresa" maxlength="30"></label>
               <label>CNPJ<input id="cnpj"></label>
               <label>E-mail comercial<input id="email" type="email"></label>
               <label>Contato<input id="contato"></label>
             </div>
             <div class="actions"><button id="saveProfileBtn">Salvar perfil</button><button id="saveCompanyBtn">Salvar empresa</button></div>
+          </section>
+
+          <section class="card" id="storefrontPanel" hidden aria-labelledby="storefrontTitle">
+            <h2 id="storefrontTitle">Produtos para clientes</h2>
+            <p class="helper">Publique os produtos desta filial e compartilhe o link para receber pedidos.</p>
+            <form id="storefrontForm">
+              <div class="form-grid">
+                <label>Nome público da loja<input id="storefrontName" maxlength="30" required></label>
+                <div class="full">
+                  <label>Cor do título<input id="storefrontTitleColor" type="color" value="#000000" aria-describedby="storefrontPreviewHint"></label>
+                  <div class="actions"><button id="changeStorefrontTitleColor" type="button" class="secondary">Alterar cor</button><button id="resetStorefrontTitleColor" type="button" class="secondary">Padrão (preto)</button></div>
+                  <p id="storefrontPreviewHint" class="helper">Prévia do título. Nome e cor só serão publicados ao salvar a loja pública.</p>
+                  <div class="storefront-title-preview"><h2 id="storefrontTitlePreview">Nome da loja</h2></div>
+                </div>
+                <label>Endereço do link<input id="storefrontSlug" maxlength="63" placeholder="minha-loja" pattern="[a-z0-9]+(-[a-z0-9]+)*" required></label>
+                <label>Disponibilidade<select id="storefrontStatus"><option value="draft">Rascunho</option><option value="active">Publicada</option><option value="paused">Pausada</option><option value="suspended">Suspensa</option><option value="archived">Arquivada</option></select></label>
+                <label>Atendimento<select id="storefrontFulfillment"><option value="pickup">Retirada</option><option value="delivery">Entrega</option><option value="both">Retirada e entrega</option></select></label>
+              </div>
+              <div class="actions"><button id="saveStorefrontBtn" type="submit">Salvar loja pública</button></div>
+            </form>
+            <p id="storefrontStatusMessage" role="status" aria-live="polite"></p>
+            <label>Link dos produtos<input id="storefrontLink" readonly></label>
+            <div class="actions"><button id="copyStorefrontLinkBtn" type="button">Copiar link</button><a id="openStorefrontLink" target="_blank" rel="noopener noreferrer" hidden>Abrir produtos públicos</a></div>
+            <details id="storefrontProductDetails" hidden>
+              <summary>Produtos publicados</summary>
+              <p class="helper">Marque os produtos que os clientes poderão comprar.</p>
+              <div id="storefrontProducts" class="payment-list"></div>
+            </details>
+          </section>
+
+          <section class="card" id="pixSettingsPanel" hidden aria-labelledby="pixSettingsTitle">
+            <h2 id="pixSettingsTitle">Recebimento por Pix</h2>
+            <p class="helper" id="pixBranchLabel"></p>
+            <p id="pixSettingsStatus" role="status" aria-live="polite">Carregando chave Pix...</p>
+            <p id="pixSettingsSummary" class="helper"></p>
+            <div class="actions">
+              <button id="editPixSettingsBtn" type="button" disabled>Cadastrar chave Pix</button>
+              <button id="deletePixSettingsBtn" type="button" class="danger" disabled>Excluir chave Pix</button>
+              <button id="reloadPixSettingsBtn" type="button">Atualizar</button>
+            </div>
+            <form id="pixSettingsForm" hidden>
+              <div class="form-grid">
+                <label>Tipo de chave<select id="pixKeyType" required>
+                  <option value="CPF">CPF</option><option value="CNPJ">CNPJ</option>
+                  <option value="EMAIL">E-mail</option><option value="PHONE">Telefone</option>
+                  <option value="RANDOM">Chave aleatória</option>
+                </select></label>
+                <label>Chave Pix<input id="pixKey" maxlength="254" required autocomplete="off" spellcheck="false"></label>
+                <label>Nome do recebedor<input id="pixReceiverName" maxlength="25" required autocomplete="off"></label>
+                <label>Cidade do recebedor<input id="pixReceiverCity" maxlength="15" required autocomplete="off"></label>
+              </div>
+              <p class="helper">Confira a chave no aplicativo do seu banco. Para telefone, informe +, código do país, DDD e número.</p>
+              <div class="actions">
+                <button id="savePixSettingsBtn" type="submit" disabled>Salvar chave Pix</button>
+                <button id="cancelPixSettingsBtn" type="button">Cancelar edição</button>
+              </div>
+            </form>
           </section>
 
           <section class="card">
@@ -122,7 +181,7 @@
     </main>
   </div>
   <script src="./dist/session-state.js"></script>
-  <script src="./Js/perfil.js" defer></script>
+  <script src="./Js/perfil.js?v=c6101d9f6e" defer></script>
   <script type="module" src="./dist/sidebar.js"></script>
 </body>
 </html>

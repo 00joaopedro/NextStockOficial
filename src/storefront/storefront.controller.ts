@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
+  BadRequestException,
   Headers,
   Param,
   Patch,
@@ -31,6 +33,10 @@ import {
   UpdateStorefrontProductDto,
   UpsertStorefrontDto,
 } from './dto/storefront-admin.dto';
+import {
+  StorefrontPaymentService,
+  RECEIPT_MAX_BYTES,
+} from './storefront-payment.service';
 import { StorefrontService } from './storefront.service';
 
 @Controller('storefront')
@@ -72,7 +78,10 @@ export class StorefrontAdminController {
 @Controller('public/storefronts')
 @UseGuards(PublicRateLimitGuard)
 export class StorefrontPublicController {
-  constructor(private readonly service: StorefrontService) {}
+  constructor(
+    private readonly service: StorefrontService,
+    private readonly payments: StorefrontPaymentService,
+  ) {}
   @Get(':slug') @RateLimit({ max: 120, windowMs: 60000 }) get(
     @Param('slug') slug: string,
   ) {
@@ -107,6 +116,64 @@ export class StorefrontPublicController {
   ) {
     return this.service.listGuestOrders(slug, phone, token);
   }
+  @Get(':slug/orders/:reference/payment')
+  @Header('Cache-Control', 'no-store')
+  @RateLimit({ max: 120, windowMs: 60000 })
+  payment(
+    @Param('slug') slug: string,
+    @Param('reference') reference: string,
+    @Headers('x-storefront-order-token') token: string,
+  ) {
+    return this.payments.payment(slug, reference, token);
+  }
+
+  @Post(':slug/orders/:reference/receipt')
+  @Header('Cache-Control', 'no-store')
+  @RateLimit({ max: 12, windowMs: 600000 })
+  async uploadReceipt(
+    @Req() req: Request,
+    @Param('slug') slug: string,
+    @Param('reference') reference: string,
+    @Headers('x-storefront-order-token') token: string,
+  ) {
+    await this.payments.authorize(slug, reference, token);
+    const file = await (
+      req as unknown as {
+        file(
+          options: object,
+        ): Promise<
+          | {
+              fieldname: string;
+              mimetype: string;
+              filename: string;
+              toBuffer(): Promise<Buffer>;
+            }
+          | undefined
+        >;
+      }
+    ).file({ limits: { files: 1, fileSize: RECEIPT_MAX_BYTES } });
+    if (!file || file.fieldname !== 'file')
+      throw new BadRequestException('Envie um comprovante no campo file.');
+    const buffer = await file.toBuffer();
+    return this.payments.attachReceipt(slug, reference, token, {
+      buffer,
+      size: buffer.length,
+      mimetype: file.mimetype,
+      originalname: file.filename,
+    });
+  }
+
+  @Get(':slug/orders/:reference/receipt')
+  @Header('Cache-Control', 'no-store')
+  @RateLimit({ max: 30, windowMs: 600000 })
+  receipt(
+    @Param('slug') slug: string,
+    @Param('reference') reference: string,
+    @Headers('x-storefront-order-token') token: string,
+  ) {
+    return this.payments.receiptUrl(slug, reference, token);
+  }
+
   @Delete(':slug/orders/:reference')
   @RateLimit({ max: 10, windowMs: 600000 })
   cancel(

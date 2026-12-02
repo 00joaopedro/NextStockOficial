@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Headers,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -44,9 +45,36 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.findAll(req.user, query, selectedBranchId, devContextMode);
+    return this.ordersService.findAll(
+      req.user,
+      query,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
+  @Get(':id/payment-receipt')
+  @Header('Cache-Control', 'no-store')
+  @Roles(Role.Admin, Role.Vendedor)
+  paymentReceipt(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-nextstock-branch-id') branch?: string,
+    @Headers('x-nextstock-dev-context') mode?: string,
+  ) {
+    return this.ordersService.paymentReceipt(req.user, id, branch, mode);
+  }
+  @Post(':id/confirm-payment')
+  @Header('Cache-Control', 'no-store')
+  @Roles(Role.Admin)
+  confirmPayment(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-nextstock-branch-id') branch?: string,
+    @Headers('x-nextstock-dev-context') mode?: string,
+  ) {
+    return this.ordersService.confirmPayment(req.user, id, branch, mode);
+  }
   @Get(':id/receipt')
   @Roles(Role.Admin, Role.Vendedor)
   receipt(
@@ -55,7 +83,12 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.receipt(req.user, id, selectedBranchId, devContextMode);
+    return this.ordersService.receipt(
+      req.user,
+      id,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
   @Get(':id/nfe-draft')
@@ -66,7 +99,12 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.nfeDraft(req.user, id, selectedBranchId, devContextMode);
+    return this.ordersService.nfeDraft(
+      req.user,
+      id,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
   @Get(':id')
@@ -77,7 +115,12 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.findOne(req.user, id, selectedBranchId, devContextMode);
+    return this.ordersService.findOne(
+      req.user,
+      id,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
   @Post()
@@ -88,7 +131,12 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.create(req.user, body, selectedBranchId, devContextMode);
+    return this.ordersService.create(
+      req.user,
+      body,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
   @Patch(':id')
@@ -100,7 +148,13 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.update(req.user, id, body, selectedBranchId, devContextMode);
+    return this.ordersService.update(
+      req.user,
+      id,
+      body,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
   @Patch(':id/status')
@@ -112,7 +166,13 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.updateStatus(req.user, id, body, selectedBranchId, devContextMode);
+    return this.ordersService.updateStatus(
+      req.user,
+      id,
+      body,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
   @Patch(':id/deliver')
@@ -123,7 +183,12 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.deliver(req.user, id, selectedBranchId, devContextMode);
+    return this.ordersService.deliver(
+      req.user,
+      id,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
   @Patch(':id/cancel')
@@ -135,7 +200,13 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.cancel(req.user, id, body, selectedBranchId, devContextMode);
+    return this.ordersService.cancel(
+      req.user,
+      id,
+      body,
+      selectedBranchId,
+      devContextMode,
+    );
   }
 
   @Delete(':id')
@@ -146,7 +217,11 @@ export class OrdersController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
-    return this.ordersService.remove(req.user, id, selectedBranchId, devContextMode);
+    return this.ordersService.remove(
+      req.user,
+      id,
+      selectedBranchId,
+      devContextMode,
+    );
   }
-
 }

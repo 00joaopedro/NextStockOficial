@@ -1,6 +1,100 @@
-<!doctype html><html data-mobile-page="loja" lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="index,follow"><meta name="description" content="Vitrine de produtos"><title>Loja</title><link rel="stylesheet" href="/storefront.css">  <link rel="stylesheet" href="/Css/mobile-portrait.css">
+<!doctype html>
+<html data-mobile-page="loja" lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Produtos — NextStock</title>
+  <link rel="stylesheet" href="/storefront.css?v=cbc0eb0076">
+  <link rel="stylesheet" href="/Css/mobile-portrait.css">
 </head>
-<body><header><h1 id="storeName">Carregando loja…</h1><p id="storeDescription"></p><button id="cartButton" type="button">Carrinho (<span id="cartCount">0</span>)</button></header>
-<main><section class="filters" aria-label="Pesquisa"><label>Pesquisar <input id="search" maxlength="80"></label><button id="searchButton" type="button">Buscar</button></section><p id="message" role="status" aria-live="polite"></p><section id="products" class="grid" aria-label="Produtos"></section><button id="moreButton" type="button" hidden>Carregar mais</button></main>
-<dialog id="cartDialog"><form method="dialog"><button class="close" aria-label="Fechar">×</button></form><h2>Seu carrinho</h2><div id="cartItems"></div><form id="checkoutForm"><label>Nome<input name="customerName" maxlength="120" required></label><label>Telefone<input name="customerPhone" inputmode="tel" maxlength="24" required></label><label>E-mail (opcional)<input name="customerEmail" type="email" maxlength="160"></label><label>Atendimento<select name="fulfillmentType" id="fulfillment"><option value="pickup">Retirada</option><option value="delivery">Entrega</option></select></label><fieldset id="address" hidden><legend>Endereço</legend><input name="postalCode" placeholder="CEP"><input name="street" placeholder="Rua"><input name="number" placeholder="Número"><input name="complement" placeholder="Complemento"><input name="neighborhood" placeholder="Bairro"><input name="city" placeholder="Cidade"><input name="state" placeholder="UF" maxlength="2"></fieldset><label>Observação<textarea name="notes" maxlength="500"></textarea></label><button id="checkoutButton" type="submit">Confirmar pedido</button></form><section><h2>Pedidos deste telefone</h2><button id="loadOrders" type="button">Atualizar pedidos</button><div id="orders"></div></section></dialog>
-<script src="/storefront.js" defer></script></body></html>
+<body>
+  <header>
+    <h2 id="storeName">Carregando loja…</h2>
+    <p id="storeDescription"></p>
+    <nav aria-label="Compras">
+      <button id="cartButton" type="button">Carrinho (<span id="cartCount" aria-live="polite">0</span>)</button>
+      <button id="ordersButton" type="button">Meus pedidos</button>
+    </nav>
+  </header>
+  <main>
+    <section class="filters" aria-label="Pesquisa">
+      <label>Pesquisar produtos<input id="search" maxlength="80"></label>
+      <button id="searchButton" type="button">Buscar</button>
+    </section>
+    <p id="message" role="status" aria-live="polite"></p>
+    <section id="products" class="grid" aria-label="Produtos"></section>
+    <button id="moreButton" type="button" hidden>Carregar mais</button>
+    <section id="ordersPanel" class="panel" hidden>
+      <h2>Meus pedidos</h2>
+      <p>Você pode acompanhar os pedidos feitos neste dispositivo. Cada pedido tem seu próprio pagamento.</p>
+      <button id="loadOrders" type="button">Atualizar pedidos</button>
+      <div id="orders"></div>
+    </section>
+  </main>
+
+  <dialog id="quantityDialog" aria-labelledby="quantityTitle">
+    <form method="dialog"><button class="close" aria-label="Fechar seleção de quantidade">×</button></form>
+    <h2 id="quantityTitle">Quantidade</h2>
+    <p id="quantityProduct"></p>
+    <form id="quantityForm">
+      <label>Quantidade<input id="quantity" type="number" inputmode="numeric" min="1" step="1" required autofocus></label>
+      <p id="quantityLimit"></p>
+      <button type="submit">Adicionar ao carrinho</button>
+    </form>
+  </dialog>
+
+  <dialog id="cartDialog" aria-labelledby="cartTitle">
+    <form method="dialog"><button class="close" aria-label="Fechar carrinho">×</button></form>
+    <h2 id="cartTitle">Seu carrinho</h2>
+    <div id="cartItems"></div>
+    <p id="cartTotal"></p>
+    <form id="checkoutForm">
+      <label>Nome<input name="customerName" maxlength="120" required></label>
+      <label>Telefone<input name="customerPhone" inputmode="tel" maxlength="24" required></label>
+      <label>E-mail (opcional)<input name="customerEmail" type="email" maxlength="160"></label>
+      <label>Atendimento<select name="fulfillmentType" id="fulfillment"><option value="pickup">Retirada</option><option value="delivery">Entrega</option></select></label>
+      <fieldset id="address" hidden>
+        <legend>Endereço</legend>
+        <label>CEP<input name="postalCode" maxlength="12"></label>
+        <label>Rua<input name="street" maxlength="120"></label>
+        <label>Número<input name="number" maxlength="20"></label>
+        <label>Complemento (opcional)<input name="complement" maxlength="80"></label>
+        <label>Bairro<input name="neighborhood" maxlength="80"></label>
+        <label>Cidade<input name="city" maxlength="80"></label>
+        <label>UF<input name="state" maxlength="2"></label>
+      </fieldset>
+      <label>Pagamento<select id="paymentMethod" name="paymentMethod"><option value="cash">Dinheiro</option><option value="pix">Pix</option></select></label>
+      <label>Observação (opcional)<textarea name="notes" maxlength="500"></textarea></label>
+      <p id="checkoutMessage" role="status" aria-live="polite"></p>
+      <button id="checkoutButton" type="submit">Confirmar pedido</button>
+      <button id="resumeCheckout" type="button" hidden>Retomar confirmação do pedido</button>
+    </form>
+  </dialog>
+
+  <dialog id="paymentDialog" aria-labelledby="paymentTitle">
+    <form method="dialog"><button class="close" aria-label="Fechar pagamento">×</button></form>
+    <h2 id="paymentTitle">Pagamento do pedido</h2>
+    <p id="paymentSummary"></p>
+    <p id="paymentStatus" role="status" aria-live="polite"></p>
+    <p id="paymentExpiry"></p>
+    <div id="pixPanel" hidden>
+      <p id="pixReceiver"></p>
+      <img id="pixQrCode" width="280" height="280" alt="QR Code Pix deste pedido">
+      <label>Pix Copia e Cola<textarea id="pixCopyPaste" readonly rows="4"></textarea></label>
+      <button id="copyPix" type="button">Copiar código Pix</button>
+    </div>
+    <p id="cashInstructions" hidden>Pagamento em dinheiro na retirada ou entrega. A loja confirmará o recebimento.</p>
+    <form id="receiptForm" hidden>
+      <label>Comprovante de pagamento (opcional)<input id="receiptFile" type="file" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf"></label>
+      <p>JPEG, PNG ou PDF de até 5 MB. Enviar o comprovante não confirma o pagamento.</p>
+      <button id="uploadReceipt" type="submit">Enviar comprovante</button>
+    </form>
+    <p id="receiptStatus" role="status" aria-live="polite"></p>
+    <div id="receiptActions"></div>
+    <button id="refreshPayment" type="button">Atualizar situação</button>
+    <button id="cancelOrder" class="danger" type="button">Cancelar pedido</button>
+  </dialog>
+  <script src="/storefront.js?v=2edac84a87" defer></script>
+</body>
+</html>
