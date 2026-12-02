@@ -32,8 +32,9 @@ function setup() {
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
   };
-  const tx = { branchPixSettings: settings };
+  const tx = { branchPixSettings: settings, $queryRaw: jest.fn() };
   const prisma = {
+    order: { count: jest.fn().mockResolvedValue(0) },
     branchPixSettings: settings,
     $transaction: jest.fn((fn) => fn(tx)),
   };
@@ -98,6 +99,7 @@ describe('Profile Pix settings', () => {
     await expect(service.get(user, 'branch-a')).resolves.toEqual({
       ok: true,
       pix: null,
+      pendingPixOrders: 0,
     });
     expect(resolver.resolve).toHaveBeenCalledWith(user, {
       selectedBranchId: 'branch-a',

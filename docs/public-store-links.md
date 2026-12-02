@@ -19,8 +19,29 @@ de 20 segundos, incluindo leitura da resposta. Erros públicos não expõem dado
 internos. O print de loja não encontrada não determina sozinho a causa; a
 disponibilidade administrativa permite distinguir configuração de erro de rede.
 
-Execução 2 pendente: catálogo automático de todos os produtos ativos (sem
-seleção manual), atualização a partir do cadastro, quantidades fracionadas,
-avisos e garantias da troca de Pix. Uma configuração Pix atual por filial;
-pedidos anteriores mantêm seu snapshot e novos pedidos usam a configuração
-vigente ao confirmar. Validar concorrência, exclusão, banco e fluxo completo.
+Execução 2 implementada: catálogo automático de todos os produtos da filial,
+sem seleção manual. Migration 20261202210000_automatic_public_catalog cria
+registros para produtos existentes e triggers para produtos e lojas novos.
+Nome, descrição, preço, imagens e estoque sempre vêm do cadastro do produto;
+flags/nomes antigos de publicação deixam de restringir a vitrine. Produtos
+sem estoque aparecem indisponíveis; remoção do produto segue as regras do
+cadastro e a relação de catálogo é removida por FK cascade quando permitida.
+Não há cópia de preços nem ação manual para atualizar o catálogo.
+
+Produtos com isWeighable usam quantityDecimal, com compras em passos de 0,001,
+valores em centavos arredondados por item e estoque decimal na reserva e no
+cancelamento/expiração. Unidades comuns continuam exigindo quantidade inteira.
+Pedido, venda e detalhes mostram a quantidade decimal; confirmação não baixa
+estoque novamente.
+
+Uma configuração Pix atual por filial; pedidos anteriores mantêm seu snapshot,
+e novos pedidos usam a configuração vigente ao confirmar. Criação e alteração/
+exclusão da configuração são serializadas por tenant/filial. O Perfil mostra
+quantos pedidos Pix estão pendentes e avisa ao alterar/excluir que a chave antiga
+deve continuar válida no banco até concluí-los. O NextStock não exclui chaves
+bancárias. Remover configuração desliga Pix para novos pedidos, preservando os
+QR Codes já emitidos. Se a opção ficou desatualizada em uma aba aberta, a API
+recusa o Pix indisponível e a interface atualiza as opções para a nova tentativa.
+
+O bloqueio de namespace da execução 1 foi corrigido para retornar coluna tipada,
+evitar a falha de desserialização de void encontrada no CI #1055.

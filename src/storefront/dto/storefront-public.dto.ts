@@ -6,6 +6,7 @@ import {
   IsEmail,
   IsEnum,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -29,7 +30,11 @@ class GuestOrderItemDto {
   @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   @MaxLength(80)
   productSlug!: string;
-  @Type(() => Number) @IsInt() @Min(1) @Max(9999) quantity!: number;
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
+  @Max(9999)
+  quantity!: number;
 }
 class DeliveryAddressDto {
   @IsString() @MaxLength(12) postalCode!: string;

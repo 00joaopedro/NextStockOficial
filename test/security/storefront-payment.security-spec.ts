@@ -16,6 +16,7 @@ import {
   Role,
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { ProfilePixService } from '../../src/profile/profile-pix.service';
 import { OrdersService } from '../../src/orders/orders.service';
 import { SalesService } from '../../src/sales/sales.service';
 import { TenantContextService } from '../../src/tenancy/tenant-context.service';
@@ -90,8 +91,15 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
         pickupEnabled: true,
       },
     });
-    const listing = await prisma!.storefrontProduct.create({
-      data: {
+    const listing = await prisma!.storefrontProduct.upsert({
+      where: {
+        storefrontId_productId: {
+          storefrontId: store.id,
+          productId: product.id,
+        },
+      },
+      update: { publicSlug: 'abacaxi' },
+      create: {
         storefrontId: store.id,
         productId: product.id,
         publicSlug: 'abacaxi',
@@ -568,5 +576,135 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
         })
       ).statusCode,
     ).toBe(404);
+  });
+  it('publica produtos sem seleção e reflete edição de nome e preço', async () => {
+    const product = await createProduct(prisma!, {
+      tenant: fixture.tenant,
+      branch: fixture.branch,
+    });
+    await prisma!.product.update({
+      where: { id: product.id },
+      data: { name: 'Produto atualizado', salePriceCents: 2575 },
+    });
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/public/storefronts/' + fixture.store.publicSlug + '/products',
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().products).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'Produto atualizado',
+          priceCents: 2575,
+        }),
+      ]),
+    );
+    const listing = await prisma!.storefrontProduct.findUniqueOrThrow({
+      where: {
+        storefrontId_productId: {
+          storefrontId: fixture.store.id,
+          productId: product.id,
+        },
+      },
+    });
+    await prisma!.storefrontProduct.update({
+      where: { id: listing.id },
+      data: {
+        isPublished: false,
+        availableForOnlineOrder: false,
+        publicName: 'Nome antigo',
+      },
+    });
+    const fresh = await app.inject({
+      method: 'GET',
+      url: '/api/public/storefronts/' + fixture.store.publicSlug + '/products',
+    });
+    expect(fresh.json().products).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'Produto atualizado',
+          available: true,
+        }),
+      ]),
+    );
+  });
+
+  it('calcula e restaura estoque decimal sem arredondar a quantidade comprada', async () => {
+    await prisma!.product.update({
+      where: { id: fixture.product.id },
+      data: { isWeighable: true, quantityDecimal: 10.5, unit: 'KG' },
+    });
+    const result = await app.inject({
+      method: 'POST',
+      url: '/api/public/storefronts/' + fixture.store.publicSlug + '/orders',
+      headers: { 'idempotency-key': randomUUID() },
+      payload: {
+        customerName: 'Cliente',
+        customerPhone: '11999990000',
+        fulfillmentType: 'pickup',
+        paymentMethod: 'pix',
+        items: [{ productSlug: 'abacaxi', quantity: 0.25 }],
+      },
+    });
+    expect(result.statusCode).toBe(201);
+    const entry = result.json().order;
+    expect(entry.totalCents).toBe(283);
+    expect(
+      Number(
+        (
+          await prisma!.product.findUniqueOrThrow({
+            where: { id: fixture.product.id },
+          })
+        ).quantityDecimal,
+      ),
+    ).toBe(10.25);
+    const saved = await prisma!.order.findFirstOrThrow({
+      where: { publicReference: entry.reference },
+    });
+    expect(
+      (await orders.findOne(admin, saved.id)).order.items[0].quantity,
+    ).toBe(0.25);
+    await orders.cancel(admin, saved.id, {});
+    await orders.cancel(admin, saved.id, {});
+    expect(
+      Number(
+        (
+          await prisma!.product.findUniqueOrThrow({
+            where: { id: fixture.product.id },
+          })
+        ).quantityDecimal,
+      ),
+    ).toBe(10.5);
+  });
+
+  it('troca Pix preservando pedidos anteriores e mostra pendentes ao administrador', async () => {
+    const first = (await createOrder()).json().order;
+    const pix = new ProfilePixService(
+      prisma as any,
+      new TenantContextService(prisma as any, {} as any),
+      new AuditOutboxService(prisma as any),
+    );
+    const current = await pix.get(admin);
+    expect(current.pendingPixOrders).toBe(1);
+    await pix.save(admin, {
+      revision: current.pix!.revision,
+      keyType: PixKeyType.EMAIL,
+      key: 'nova@example.test',
+      receiverName: 'LOJA NOVA',
+      receiverCity: 'BELEM',
+    });
+    const second = (await createOrder()).json().order;
+    expect((await payment(first)).json().pix.copyPaste).toContain(
+      'original@example.test',
+    );
+    expect((await payment(second)).json().pix.copyPaste).toContain(
+      'nova@example.test',
+    );
+    const updated = await pix.get(admin);
+    await pix.remove(admin, { revision: updated.pix!.revision });
+    expect((await createOrder()).statusCode).toBe(409);
+    expect((await payment(first)).json().pix.copyPaste).toContain(
+      'original@example.test',
+    );
   });
 });

@@ -113,10 +113,11 @@
       if (max < product.minimumOrderQuantity) { setMessage('O limite deste produto já está no carrinho.', true); return; }
       quantityProduct = product;
       $('quantityProduct').textContent = product.name;
+      $('quantity').step = String(product.quantityStep || 1);
       $('quantity').min = String(product.minimumOrderQuantity);
       $('quantity').max = String(max);
       $('quantity').value = String(product.minimumOrderQuantity);
-      $('quantityLimit').textContent = `De ${product.minimumOrderQuantity} até ${max} unidades.`;
+      $('quantityLimit').textContent = `De ${product.minimumOrderQuantity} até ${max} ${product.unit || 'unidades'}.`;
       $('quantityDialog').showModal();
     });
     card.append(add);
@@ -128,7 +129,7 @@
     let total = 0;
     for (const item of Object.values(cart)) {
       count += item.quantity;
-      total += item.priceCents * item.quantity;
+      total += Math.round(item.priceCents * item.quantity);
       const row = text('div', '', 'cart-row');
       row.append(text('strong', item.name), text('span', `${item.quantity} × ${money(item.priceCents)}`));
       const actions = text('div', '', 'cart-actions');
@@ -138,7 +139,7 @@
         button.setAttribute('aria-label', (delta < 0 ? 'Diminuir ' : 'Aumentar ') + item.name);
         button.disabled = busy || !!attempt || (delta > 0 && item.quantity >= item.max);
         button.addEventListener('click', () => {
-          item.quantity += delta;
+          item.quantity = Math.round((item.quantity + delta * (item.step || 1)) * 1000) / 1000;
           if (item.quantity < item.min) delete cart[item.slug];
           saveCart();
         });
@@ -212,6 +213,7 @@
       if (error.status >= 400 && error.status < 500 && error.status !== 429) {
         attempt = null;
         persist(attemptKey, null);
+        load(true);
       }
       setMessage(error.message + (attempt ? ' Use Retomar confirmação para repetir com segurança.' : ''), true, 'checkoutMessage');
     } finally { busy = false; renderCart(); }
@@ -315,10 +317,10 @@
   $('quantityForm').addEventListener('submit', event => {
     event.preventDefault();
     const quantity = $('quantity').valueAsNumber;
-    if (!quantityProduct || !Number.isInteger(quantity) || quantity < Number($('quantity').min) || quantity > Number($('quantity').max)) return;
+    if (!quantityProduct || !Number.isFinite(quantity) || quantity < Number($('quantity').min) || quantity > Number($('quantity').max)) return;
     const product = quantityProduct;
     const current = cart[product.slug]?.quantity || 0;
-    cart[product.slug] = { slug: product.slug, name: product.name, priceCents: product.priceCents, quantity: current + quantity, min: product.minimumOrderQuantity, max: product.maximumOrderQuantity ?? 9999 };
+    cart[product.slug] = { slug: product.slug, name: product.name, priceCents: product.priceCents, quantity: Math.round((current + quantity) * 1000) / 1000, min: product.minimumOrderQuantity, step: product.quantityStep || 1, max: product.maximumOrderQuantity ?? 9999 };
     saveCart();
     $('quantityDialog').close();
   });

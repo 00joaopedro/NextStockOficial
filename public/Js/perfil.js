@@ -3,6 +3,7 @@
     user: null,
     pix: null,
     pixLoaded: false,
+    pendingPixOrders: 0,
     storefront: null,
     storefrontLoaded: false,
     selectedBranch: null,
@@ -179,7 +180,7 @@
     const blocked = state.busy || state.preview;
     el.storefrontPanel.hidden = !state.canManage;
     for (const control of el.storefrontForm.elements) control.disabled = blocked || !state.canManage || !state.storefrontLoaded;
-    for (const control of el.storefrontProducts.querySelectorAll("input")) control.disabled = blocked || !state.canManage;
+    for (const control of (el.storefrontProducts?.querySelectorAll("input") || [])) control.disabled = blocked || !state.canManage;
     el.storefrontCopy.disabled = !state.storefront?.publicSlug;
     el.pixPanel.hidden = !state.canManage;
     const pixBlocked = blocked || !state.canManage || !state.pixLoaded;
@@ -269,9 +270,9 @@
     el.storefrontLink.value = store ? new URL("/loja/" + encodeURIComponent(store.publicSlug), location.origin).href : "";
     el.storefrontOpen.hidden = !store;
     if (store) el.storefrontOpen.href = el.storefrontLink.value;
-    el.storefrontDetails.hidden = !store;
+
     el.storefrontMessage.textContent = store?.status === "active" ? "Loja publicada. Os clientes verão os produtos marcados abaixo." : "A loja pública está em rascunho ou pausada.";
-    if (store) { el.storefrontMessage.textContent = data.publicAvailability?.message || el.storefrontMessage.textContent; await loadStorefrontProducts(); }
+    if (store) { el.storefrontMessage.textContent = data.publicAvailability?.message || el.storefrontMessage.textContent;  }
     permissions();
   }
 
@@ -294,44 +295,6 @@
     } finally { busy(false); }
   }
 
-  async function loadStorefrontProducts() {
-    const data = await api("/api/storefront/products");
-    el.storefrontProducts.replaceChildren();
-    for (const product of data.products) {
-      const listing = product.storefrontListings?.[0];
-      const label = document.createElement("label");
-      label.className = "payment-item";
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = listing?.isPublished === true;
-      checkbox.disabled = state.preview;
-      const name = document.createElement("span");
-      name.textContent = product.name;
-      label.append(checkbox, name);
-      checkbox.addEventListener("change", async () => {
-        if (state.busy || state.preview || !state.canManage) return;
-        const publish = checkbox.checked;
-        busy(true);
-        try {
-          await api("/api/storefront/products", {
-            method: "PATCH", body: JSON.stringify({
-              productId: product.id, publicSlug: listing?.publicSlug || "produto-" + product.id,
-              isPublished: publish, availableForOnlineOrder: publish,
-              minimumOrderQuantity: listing?.minimumOrderQuantity || 1,
-              maximumOrderQuantity: listing?.maximumOrderQuantity || undefined,
-              publicName: listing?.publicName || undefined,
-              publicDescription: listing?.publicDescription || undefined,
-              sortOrder: listing?.sortOrder || 0,
-            }),
-          });
-          message(publish ? "Produto publicado." : "Produto retirado da loja pública.", "success");
-        } catch (error) { checkbox.checked = !publish; message(error.message, "error"); }
-        finally { busy(false); }
-      });
-      el.storefrontProducts.append(label);
-    }
-  }
-
   function renderPixSettings() {
     const pix = state.pix;
     el.pixForm.hidden = true;
@@ -342,7 +305,7 @@
     el.pixCity.value = pix?.receiverCity || "";
     el.pixSummary.textContent = pix ? `${pix.key} · ${pix.receiverName} · ${pix.receiverCity}` : "";
     $("pixBranchLabel").textContent = `Uma chave por filial. Filial atual: ${state.selectedBranch?.name || "selecionada"}.`;
-    el.pixStatus.textContent = pix ? "Chave Pix cadastrada." : "Nenhuma chave Pix cadastrada.";
+    el.pixStatus.textContent = (pix ? "Chave Pix cadastrada." : "Nenhuma chave Pix cadastrada.") + (state.pendingPixOrders ? ` Há ${state.pendingPixOrders} pedidos Pix pendentes. Eles mantêm a chave original; mantenha essa chave válida no banco até concluir esses pedidos.` : '');
     permissions();
   }
 
@@ -353,6 +316,7 @@
     try {
       const data = await api("/api/profile/pix");
       state.pix = data.pix;
+      state.pendingPixOrders = data.pendingPixOrders || 0;
       state.pixLoaded = true;
       renderPixSettings();
     } catch (error) {
@@ -366,6 +330,7 @@
   async function savePixSettings(event) {
     event.preventDefault();
     if (state.busy || !state.pixLoaded || state.preview || !state.canManage) return;
+    if (state.pix && !confirm('A nova chave será usada nos próximos pedidos. Pedidos anteriores mantêm o Pix original. Mantenha a chave antiga válida no banco até concluir os pendentes. Continuar?')) return;
     busy(true);
     try {
       const data = await api("/api/profile/pix", {
@@ -390,7 +355,7 @@
 
   async function deletePixSettings() {
     if (state.busy || !state.pixLoaded || !state.pix || state.preview || !state.canManage) return;
-    if (!confirm("Excluir a chave Pix desta filial?")) return;
+    if (!confirm("Excluir a chave Pix desta filial? Novos pedidos não oferecerão Pix. Pedidos já criados mantêm a chave original; mantenha-a válida no banco enquanto houver pagamentos pendentes.")) return;
     busy(true);
     try {
       await api("/api/profile/pix", { method: "DELETE", body: JSON.stringify({ revision: state.pix.revision }) });
