@@ -208,9 +208,11 @@
     } finally { busy = false; renderCart(); }
   }
   function statusLabel(data) {
-    if (data.status === 'paid') return 'Pago';
+    if (data.paymentStatus === 'paid' || data.status === 'paid') return data.status === 'delivered' ? 'Pago · Entregue' : 'Pago';
+    if (data.paymentStatus === 'refunded') return 'Estornado';
+    if (data.paymentStatus === 'reversal_pending') return 'Pagamento em revisão — consulte a loja';
     if (data.status === 'canceled') return 'Cancelado';
-    if (data.status === 'delivered') return 'Entregue — consulte a loja sobre o pagamento';
+    if (data.status === 'delivered') return 'Entregue · Não pago';
     if (data.expiresAt && new Date(data.expiresAt).getTime() <= Date.now()) return 'Expirado';
     return 'Não pago — aguardando confirmação da loja';
   }
@@ -260,8 +262,8 @@
       $('pixCopyPaste').value = data.pix.copyPaste;
     }
     $('cashInstructions').hidden = data.method !== 'cash' || !data.canPay;
-    $('receiptForm').hidden = data.method !== 'pix' || !!data.receipt || (!data.canPay && data.status !== 'paid');
-    $('cancelOrder').hidden = !data.canPay;
+    $('receiptForm').hidden = data.method !== 'pix' || !!data.receipt || (!data.canPay && data.paymentStatus !== 'paid' && data.status !== 'paid');
+    $('cancelOrder').hidden = !data.canCancel;
     $('receiptStatus').textContent = data.receipt ? 'Comprovante enviado. O recebimento será conferido pela loja.' : '';
     if (data.receipt?.scanStatus === 'PENDING') {
       $('receiptStatus').textContent += ' A verificação automática do arquivo ainda não foi concluída.';

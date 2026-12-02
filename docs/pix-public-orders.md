@@ -70,15 +70,32 @@ no CI para três pedidos, idempotência, snapshot e isolamento. A interface pode
 validada em navegador com APIs simuladas sem realizar transferências bancárias.
 A exibição administrativa do comprovante em Pedidos fica na execução 3.
 
-## Execução 3 — Pedidos e validação completa
+## Execução 3 — Pedidos e confirmação
 
-Mostrar forma de pagamento, situação financeira (não pago/pago), andamento e
-comprovante junto do pedido na página Pedidos. Autorizar abertura do anexo
-privado somente para quem pode acessar aquele pedido. Administrador confirma
-recebimento manualmente nesta versão. Cliente não pode marcar um pedido pago.
-Confirmação automática depende de integração bancária/provedor verificada.
+Implementada: Pedidos mostra situação financeira separada do andamento,
+forma de pagamento e comprovante opcional junto ao pedido e em seus detalhes.
+Consultar comprovante exige sessão e contexto autorizado de tenant/filial;
+o backend gera somente URL temporária em bucket privado. Arquivos bloqueados
+pelo scanner continuam indisponíveis. O recibo de venda é distinto do comprovante
+bancário anexado pelo cliente.
 
-Cancelamento após transferência não equivale a estorno. Evitar regressões em
-pedidos antigos, pagamentos já existentes, limite de três pedidos, concorrência,
-reenvio de upload, cancelamento, expiração, estoque e isolamento entre lojas.
-Validar o fluxo em tela pequena e ao retornar do aplicativo do banco.
+Confirmar recebimento exige administrador e membership atual. Reutiliza o fluxo
+transacional de venda por pedido, com unicidade e auditoria: repetir não cria
+outra venda nem baixa estoque novamente. O upload não confirma o pagamento.
+Uma entrega sem venda continua Não pago; pagar antes ou depois da entrega
+preserva a indicação Pago. Venda cancelada indica reversão pendente, sem fingir
+que houve estorno bancário. Confirmação automática bancária não está incluída.
+
+Pedidos públicos preservam itens, forma e valor do Pix; alterações na compra
+exigem cancelar e fazer novo pedido. Reservas expiradas não podem ser confirmadas
+nem entregues. Cancelar não equivale a devolver um Pix já transferido.
+Esta execução usa as relações de venda e comprovante existentes: não exige uma
+terceira migration. As duas migrations anteriores e bucket privado continuam
+obrigatórios antes de deploy.
+
+O link /loja/<slug> não concede sessão administrativa. Seu token só autoriza
+os próprios pedidos no escopo da loja. HTMLs estáticos de outras páginas podem
+ser solicitados diretamente; seus dados e ações continuam protegidos pela API
+com autenticação, papéis e contexto de tenant/filial. A página pública não carrega
+sidebar nem sessão administrativa. Use o link público da filial para clientes,
+não o endereço administrativo /produtos.html.

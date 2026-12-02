@@ -12,6 +12,8 @@ import {
   OrderItem,
   OrderPaymentMethod,
   OrderStatus,
+  OrderSource,
+  SaleStatus,
   Prisma,
   Role,
 } from '@prisma/client';
@@ -23,9 +25,25 @@ import { CreateOrderDto, CreateOrderItemDto } from './dto/create-order.dto';
 import { OrderQueryDto } from './dto/order-query.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
+import { SupabaseStorageService } from '../storage/supabase-storage.service';
+import { orderPaymentState } from './order-payment-state';
 import { sourcesFor } from './order-status-transitions';
 
-type OrderWithItems = Order & { items: OrderItem[] };
+type OrderWithItems = Order & {
+  items: OrderItem[];
+  sale?: { status: SaleStatus } | null;
+  paymentReceipt?: {
+    createdAt: Date;
+    storedFile: { scanStatus: string };
+  } | null;
+};
+const ORDER_INCLUDE = {
+  items: { orderBy: { createdAt: 'asc' as const } },
+  sale: { select: { status: true } },
+  paymentReceipt: {
+    select: { createdAt: true, storedFile: { select: { scanStatus: true } } },
+  },
+} satisfies Prisma.OrderInclude;
 type PrismaTx = Prisma.TransactionClient;
 
 const MUTATION_ROLES = [Role.Admin, Role.Vendedor];
@@ -42,6 +60,7 @@ export class OrdersService {
     private readonly prisma: PrismaService,
     private readonly tenantContext: TenantContextService,
     private readonly salesService: SalesService,
+    private readonly storage?: SupabaseStorageService,
   ) {}
 
   async findAll(
@@ -64,7 +83,7 @@ export class OrdersService {
       this.prisma.order.count({ where }),
       this.prisma.order.findMany({
         where,
-        include: { items: { orderBy: { createdAt: 'asc' } } },
+        include: ORDER_INCLUDE,
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -100,6 +119,59 @@ export class OrdersService {
     return { order: this.formatOrder(order) };
   }
 
+  async paymentReceipt(
+    user: AuthenticatedUser | undefined,
+    id: string,
+    selectedBranchId?: string,
+    devContextMode?: string,
+  ) {
+    const context = await this.resolveContext(
+      user,
+      selectedBranchId,
+      devContextMode,
+      false,
+    );
+    await this.findScopedOrder(context.tenantId, context.branchId!, id);
+    const receipt = await this.prisma.orderPaymentReceipt.findFirst({
+      where: { orderId: id, tenantId: context.tenantId },
+      include: { storedFile: true },
+    });
+    if (
+      !receipt ||
+      !this.storage ||
+      receipt.storedFile.branchId !== context.branchId
+    )
+      throw new NotFoundException('Comprovante não encontrado.');
+    return { url: await this.storage.getOrderReceiptUrl(receipt.storedFile) };
+  }
+  async confirmPayment(
+    user: AuthenticatedUser | undefined,
+    id: string,
+    selectedBranchId?: string,
+    devContextMode?: string,
+  ) {
+    const context = await this.resolveContext(
+      user,
+      selectedBranchId,
+      devContextMode,
+      true,
+    );
+    if (context.role !== Role.Admin)
+      throw new ForbiddenException(
+        'Somente o administrador confirma o recebimento.',
+      );
+    await this.salesService.createFromOrder(
+      user,
+      id,
+      {},
+      selectedBranchId,
+      devContextMode,
+    );
+    return {
+      ok: true,
+      ...(await this.findOne(user, id, selectedBranchId, devContextMode)),
+    };
+  }
   async create(
     user: AuthenticatedUser | undefined,
     dto: CreateOrderDto,
@@ -160,7 +232,7 @@ export class OrdersService {
             })),
           },
         },
-        include: { items: { orderBy: { createdAt: 'asc' } } },
+        include: ORDER_INCLUDE,
       });
 
       await this.applyStockDelta(
@@ -417,6 +489,11 @@ export class OrdersService {
           branchId: context.branchId!,
           deletedAt: null,
           status: { in: sourcesFor(OrderStatus.delivered) },
+          NOT: {
+            source: OrderSource.storefront_guest,
+            status: { in: [OrderStatus.pending, OrderStatus.preparing] },
+            reservationExpiresAt: { lte: deliveredAt },
+          },
         },
         data: {
           status: OrderStatus.delivered,
@@ -568,7 +645,7 @@ export class OrdersService {
 
       return tx.order.findFirstOrThrow({
         where: { id, tenantId: context.tenantId, branchId: context.branchId! },
-        include: { items: { orderBy: { createdAt: 'asc' } } },
+        include: ORDER_INCLUDE,
       });
     });
 
@@ -722,7 +799,7 @@ export class OrdersService {
   ) {
     const order = await prisma.order.findFirst({
       where: { id, tenantId, branchId, deletedAt: null },
-      include: { items: { orderBy: { createdAt: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
 
     if (!order) {
@@ -877,6 +954,10 @@ export class OrdersService {
   }
 
   private assertMutable(order: OrderWithItems) {
+    if (order.source === OrderSource.storefront_guest)
+      throw new BadRequestException(
+        'Pedido público preserva itens, valor e Pix. Cancele e solicite um novo para alterar a compra.',
+      );
     if (FINAL_STATUSES.has(order.status)) {
       throw new BadRequestException(
         'Pedido pago, cancelado ou estornado nao pode ser alterado.',
@@ -897,6 +978,16 @@ export class OrdersService {
       customerPhone: order.customerPhone,
       customerEmail: order.customerEmail,
       paymentMethod: order.paymentMethod,
+      paymentStatus: orderPaymentState(order),
+      source: order.source,
+      publicReference: order.publicReference,
+      reservationExpiresAt: order.reservationExpiresAt,
+      paymentReceipt: order.paymentReceipt
+        ? {
+            uploadedAt: order.paymentReceipt.createdAt,
+            scanStatus: order.paymentReceipt.storedFile.scanStatus,
+          }
+        : null,
       status: order.status,
       subtotalCents: order.subtotalCents,
       discountCents: order.discountCents,

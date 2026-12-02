@@ -13,8 +13,12 @@ import {
   StoredFileScanStatus,
   StoredFileVisibility,
   SystemMode,
+  Role,
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { OrdersService } from '../../src/orders/orders.service';
+import { SalesService } from '../../src/sales/sales.service';
+import { TenantContextService } from '../../src/tenancy/tenant-context.service';
 import { AuditOutboxService } from '../../src/audit/audit-outbox.service';
 import { StorefrontPublicController } from '../../src/storefront/storefront.controller';
 import { StorefrontService } from '../../src/storefront/storefront.service';
@@ -24,6 +28,8 @@ import {
   createBranch,
   createProduct,
   createTenant,
+  createProfile,
+  createMembership,
 } from '../factories/security.factory';
 import {
   assertSafeTestDatabaseUrl,
@@ -43,6 +49,9 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
   let app: NestFastifyApplication;
   let fixture: any;
   let storage: any;
+  let admin: any;
+  let orders: OrdersService;
+  let sales: SalesService;
   const previousRead = process.env.STOREFRONT_PUBLIC_READ_ENABLED;
   const previousOrdering = process.env.STOREFRONT_ORDERING_ENABLED;
 
@@ -54,6 +63,17 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
   beforeEach(async () => {
     const tenant = await createTenant(prisma!);
     const branch = await createBranch(prisma!, tenant);
+    const profile = await createProfile(prisma!, {
+      tenantId: tenant.id,
+      role: Role.Admin,
+    });
+    await createMembership(prisma!, profile, tenant, branch, Role.Admin);
+    admin = {
+      id: profile.id,
+      tenantId: tenant.id,
+      branchId: branch.id,
+      role: Role.Admin,
+    };
     const product = await createProduct(prisma!, { tenant, branch });
     await prisma!.product.update({
       where: { id: product.id },
@@ -113,6 +133,9 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
         }),
       ),
       removeOrderReceiptFile: jest.fn(),
+      getOrderReceiptUrl: jest
+        .fn()
+        .mockResolvedValue('https://private.example/signed'),
     };
     const audit = new AuditOutboxService(prisma as any);
     const storefront = new StorefrontService(
@@ -134,6 +157,9 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
       storage,
       audit,
     );
+    const context = new TenantContextService(prisma as any, {} as any);
+    sales = new SalesService(prisma as any, context, storage, {} as any);
+    orders = new OrdersService(prisma as any, context, sales, storage);
     const module = await Test.createTestingModule({
       controllers: [StorefrontPublicController],
       providers: [
@@ -335,5 +361,91 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
         })
       ).statusCode,
     ).toBe(404);
+  });
+  it('confirma sem duplicar venda, preserva estoque e mantém pago após entrega', async () => {
+    const entry = (await createOrder()).json().order;
+    const saved = await prisma!.order.findFirstOrThrow({
+      where: { publicReference: entry.reference },
+    });
+    await Promise.all(
+      Array.from({ length: 5 }, () => orders.confirmPayment(admin, saved.id)),
+    );
+    expect(await prisma!.sale.count({ where: { orderId: saved.id } })).toBe(1);
+    expect(
+      await prisma!.securityAuditEvent.count({
+        where: { targetId: saved.id, eventType: 'order.payment_confirmed' },
+      }),
+    ).toBe(1);
+    await orders.deliver(admin, saved.id);
+    expect((await orders.findOne(admin, saved.id)).order).toMatchObject({
+      status: 'delivered',
+      paymentStatus: 'paid',
+    });
+    expect((await payment(entry)).json()).toMatchObject({
+      paymentStatus: 'paid',
+      canPay: false,
+      pix: null,
+    });
+    expect(
+      (
+        await prisma!.product.findUniqueOrThrow({
+          where: { id: fixture.product.id },
+        })
+      ).quantity,
+    ).toBe(99);
+  });
+  it('permite receber depois da entrega sem tornar o comprovante uma confirmação', async () => {
+    const entry = (await createOrder('pix')).json().order;
+    const saved = await prisma!.order.findFirstOrThrow({
+      where: { publicReference: entry.reference },
+    });
+    await orders.deliver(admin, saved.id);
+    expect((await payment(entry)).json()).toMatchObject({
+      paymentStatus: 'unpaid',
+      canPay: true,
+      canCancel: false,
+    });
+    expect((await upload(entry)).statusCode).toBe(201);
+    expect((await orders.findOne(admin, saved.id)).order).toMatchObject({
+      paymentStatus: 'unpaid',
+      paymentReceipt: { scanStatus: 'NOT_REQUIRED' },
+    });
+    expect(await orders.paymentReceipt(admin, saved.id)).toEqual({
+      url: 'https://private.example/signed',
+    });
+    await orders.confirmPayment(admin, saved.id);
+    expect((await payment(entry)).json()).toMatchObject({
+      status: 'delivered',
+      paymentStatus: 'paid',
+      canPay: false,
+    });
+  });
+  it('nega papel revogado, outra filial e pedido expirado nas rotas de confirmação', async () => {
+    const entry = (await createOrder()).json().order;
+    const saved = await prisma!.order.findFirstOrThrow({
+      where: { publicReference: entry.reference },
+    });
+    await expect(orders.confirmPayment(undefined, saved.id)).rejects.toThrow();
+    const branch = await createBranch(prisma!, fixture.tenant);
+    await expect(
+      orders.paymentReceipt(admin, saved.id, branch.id),
+    ).rejects.toThrow();
+    await prisma!.tenantMember.updateMany({
+      where: { userProfileId: admin.id },
+      data: { role: Role.Vendedor },
+    });
+    await expect(orders.confirmPayment(admin, saved.id)).rejects.toThrow();
+    await expect(sales.createFromOrder(admin, saved.id)).rejects.toThrow();
+    await prisma!.tenantMember.updateMany({
+      where: { userProfileId: admin.id },
+      data: { role: Role.Admin },
+    });
+    await prisma!.order.update({
+      where: { id: saved.id },
+      data: { reservationExpiresAt: new Date(0) },
+    });
+    await expect(orders.confirmPayment(admin, saved.id)).rejects.toThrow();
+    await expect(orders.deliver(admin, saved.id)).rejects.toThrow();
+    expect(await prisma!.sale.count({ where: { orderId: saved.id } })).toBe(0);
   });
 });

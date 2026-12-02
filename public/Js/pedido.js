@@ -6,6 +6,8 @@
   let currentOrders = [];
   let totalPages = 0;
   let previewMode = false;
+  let isAdmin = false;
+  const actions = new Set();
   let loadedDetailOrder = null;
 
   const ordersContainer = document.getElementById("ordersContainer");
@@ -109,6 +111,7 @@
     const profile = await apiFetch("/auth/profile");
     const context = await apiFetch("/system/context");
     previewMode = String(context.systemMode).toUpperCase() === "PREVIEW";
+    isAdmin = (context.role || profile.user?.role) === "Admin";
     window.setNextStockBackendContext?.(context);
     if (profile.user) {
       sessionStorage.setItem(
@@ -213,6 +216,8 @@
     currentOrders.forEach((order) => {
       const isDelivered = order.status === "delivered";
       const isCanceled = order.status === "canceled";
+      const financial = order.paymentStatus || (order.status === "paid" ? "paid" : "unpaid");
+      const expired = !isDelivered && order.reservationExpiresAt && new Date(order.reservationExpiresAt).getTime() <= Date.now();
       const created = new Date(order.createdAt);
       const card = document.createElement("div");
       card.className = "order-card";
@@ -236,17 +241,21 @@
             <strong>${created.toLocaleTimeString("pt-BR")}</strong>
           </div>
           <div class="info-box">
-            <span>Status</span>
+            <span>Pagamento</span><strong>${escapeHtml(paymentLabel(financial))}</strong></div>
+          <div class="info-box"><span>Comprovante</span><strong>${order.paymentReceipt ? 'Enviado — conferir recebimento' : 'Não enviado (opcional)'}</strong></div>
+          <div class="info-box"><span>Andamento</span>
             <strong class="${isDelivered ? "status-entregue" : "status-pendente"}">
               ${escapeHtml(STATUS_LABELS[order.status] || order.status)}
             </strong>
           </div>
         </div>
         <div class="card-actions">
-          <button class="btn success" data-action="delivered" ${previewMode || isDelivered || isCanceled ? "disabled" : ""}>
+          <button class="btn success" data-action="delivered" ${previewMode || expired || !["pending", "preparing", "paid"].includes(order.status) ? "disabled" : ""}>
             ${isDelivered ? "Pedido entregue" : "Marcar como entregue"}
           </button>
-          <button class="btn cancel" data-action="cancel" ${previewMode || isCanceled ? "disabled" : ""}>Cancelar pedido</button>
+          <button class="btn cancel" data-action="cancel" ${previewMode || !isAdmin || financial !== "unpaid" || !["pending", "preparing"].includes(order.status) ? "disabled" : ""}>Cancelar pedido</button>
+          <button class="btn success" data-action="confirm-payment" ${previewMode || !isAdmin || expired || financial !== 'unpaid' || !['pending','preparing','delivered'].includes(order.status) ? 'disabled' : ''}>${financial === 'paid' ? 'Pagamento confirmado' : 'Confirmar recebimento'}</button>
+          ${order.paymentReceipt ? '<button class="btn info" data-action="payment-receipt">Consultar comprovante</button><span class="receipt-link"></span>' : ''}
           <button class="btn success" data-action="print">Imprimir recibo</button>
           <button class="btn info" data-action="nfe">NF-e</button>
         </div>
@@ -257,13 +266,13 @@
         .querySelector('[data-action="delivered"]')
         .addEventListener("click", (event) => {
           event.stopPropagation();
-          markAsDelivered(order.id);
+          markAsDelivered(order.id).catch(error => alert(error.message));
         });
       card
         .querySelector('[data-action="cancel"]')
         .addEventListener("click", (event) => {
           event.stopPropagation();
-          cancelOrder(order.id);
+          cancelOrder(order.id).catch(error => alert(error.message));
         });
       card
         .querySelector('[data-action="print"]')
@@ -278,12 +287,40 @@
           sendToNfe(order.id);
         });
 
+      card.querySelector('[data-action="confirm-payment"]').addEventListener('click', event => {
+        event.stopPropagation();
+        perform(event.currentTarget, order.id, async () => {
+          if (!confirm(`Confirma o recebimento de ${formatMoney(order.total)} em ${formatPayment(order.paymentMethod)}? Confira na conta ou no caixa. O comprovante sozinho não confirma o pagamento.`)) return;
+          await apiFetch(`/orders/${order.id}/confirm-payment`, { method: 'POST' });
+          await loadOrders();
+        });
+      });
+      card.querySelector('[data-action="payment-receipt"]')?.addEventListener('click', event => {
+        event.stopPropagation();
+        perform(event.currentTarget, order.id, () => downloadProof(order.id, card.querySelector('.receipt-link')));
+      });
+      card.querySelector('.receipt-link')?.addEventListener('click', event => event.stopPropagation());
       ordersContainer.appendChild(card);
     });
 
     renderPagination();
   }
 
+  function paymentLabel(status) {
+    return { paid: 'Pago', unpaid: 'Não pago', refunded: 'Estornado', reversal_pending: 'Reversão pendente — conferir venda' }[status] || 'Não pago';
+  }
+  async function perform(button, id, task) {
+    if (actions.has(id)) return;
+    actions.add(id); button.disabled = true;
+    try { await task(); } catch (error) { alert(error.message || 'Não foi possível concluir.'); }
+    finally { actions.delete(id); if (button.isConnected) button.disabled = false; }
+  }
+  async function downloadProof(id, target) {
+    const data = await apiFetch(`/orders/${id}/payment-receipt`);
+    const link = document.createElement('a');
+    link.textContent = 'Baixar comprovante'; link.href = data.url;
+    link.target = '_blank'; link.rel = 'noopener noreferrer'; target.replaceChildren(link);
+  }
   function renderPagination() {
     pagination.innerHTML = "";
     if (totalPages <= 1) return;
@@ -315,7 +352,18 @@
     const data = await apiFetch(`/orders/${orderId}`);
     const order = data.order;
     loadedDetailOrder = order;
-    editOrderButton.disabled = previewMode || !["pending", "preparing"].includes(order.status);
+    editOrderButton.disabled = previewMode || order.source === "storefront_guest" || !["pending", "preparing"].includes(order.status);
+    const summary = document.getElementById('paymentDetail');
+    summary.replaceChildren();
+    const label = document.createElement('p');
+    label.textContent = `${formatPayment(order.paymentMethod)} · ${paymentLabel(order.paymentStatus)}`;
+    summary.append(label);
+    if (order.paymentReceipt) {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'btn info'; button.textContent = 'Consultar comprovante';
+      const target = document.createElement('span');
+      button.addEventListener('click', () => perform(button, order.id, () => downloadProof(order.id, target)));
+      summary.append(button, target);
+    }
     detailTitle.textContent = `Produtos do pedido - ${order.customerName}`;
     productsList.innerHTML = order.items
       .map(

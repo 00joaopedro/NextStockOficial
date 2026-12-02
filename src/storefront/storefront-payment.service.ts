@@ -12,6 +12,7 @@ import {
 } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import * as QRCode from 'qrcode';
+import { orderPaymentState } from '../orders/order-payment-state';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseStorageService } from '../storage/supabase-storage.service';
 import { AuditOutboxService } from '../audit/audit-outbox.service';
@@ -47,7 +48,10 @@ export class StorefrontPaymentService {
         publicAccessTokenHash: this.storefront.hashSecret(token),
         deletedAt: null,
       },
-      include: { paymentReceipt: { include: { storedFile: true } } },
+      include: {
+        sale: { select: { status: true } },
+        paymentReceipt: { include: { storedFile: true } },
+      },
     });
     if (!order) throw new NotFoundException('Pedido não encontrado.');
     return order;
@@ -55,12 +59,16 @@ export class StorefrontPaymentService {
 
   private payable(order: {
     status: OrderStatus;
+    sale?: { status: import('@prisma/client').SaleStatus } | null;
     reservationExpiresAt: Date | null;
   }) {
     return (
-      (order.status === OrderStatus.pending ||
-        order.status === OrderStatus.preparing) &&
-      (!order.reservationExpiresAt ||
+      orderPaymentState(order) === 'unpaid' &&
+      [OrderStatus.pending, OrderStatus.preparing, OrderStatus.delivered].some(
+        (status) => status === order.status,
+      ) &&
+      (order.status === OrderStatus.delivered ||
+        !order.reservationExpiresAt ||
         order.reservationExpiresAt.getTime() > Date.now())
     );
   }
@@ -72,6 +80,8 @@ export class StorefrontPaymentService {
       reference: order.publicReference,
       method: order.paymentMethod,
       status: order.status,
+      paymentStatus: orderPaymentState(order),
+      canCancel: canPay && order.status !== OrderStatus.delivered,
       totalCents: order.totalCents,
       expiresAt: order.reservationExpiresAt,
       canPay,
@@ -112,7 +122,7 @@ export class StorefrontPaymentService {
     const order = await this.authorize(slug, reference, token);
     if (
       order.paymentMethod !== OrderPaymentMethod.pix ||
-      (!this.payable(order) && order.status !== OrderStatus.paid)
+      (!this.payable(order) && orderPaymentState(order) !== 'paid')
     ) {
       throw new ConflictException(
         'Este pedido não aceita envio de comprovante.',
@@ -141,8 +151,9 @@ export class StorefrontPaymentService {
         await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id}::uuid FOR UPDATE`;
         const current = await tx.order.findUniqueOrThrow({
           where: { id: order.id },
+          include: { sale: { select: { status: true } } },
         });
-        if (!this.payable(current) && current.status !== OrderStatus.paid) {
+        if (!this.payable(current) && orderPaymentState(current) !== 'paid') {
           throw new ConflictException(
             'O pedido foi cancelado ou expirou durante o envio.',
           );
