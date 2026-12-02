@@ -724,6 +724,7 @@
     finally { busy(false); }
   }
   async function saveCompany() {
+    if (!el.company.reportValidity()) return;
     busy(true);
     try {
       await api("/api/profile/company", { method: "PATCH", body: JSON.stringify({

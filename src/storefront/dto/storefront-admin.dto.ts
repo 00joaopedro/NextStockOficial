@@ -19,7 +19,11 @@ export class UpsertStorefrontDto {
   @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   @MaxLength(63)
   publicSlug!: string;
-  @IsString() @MaxLength(120) publicName!: string;
+  @IsString()
+  @MaxLength(30, {
+    message: 'O nome da loja deve ter no máximo 30 caracteres.',
+  })
+  publicName!: string;
   @IsOptional() @IsString() @MaxLength(1000) publicDescription?: string;
   @IsEnum(StorefrontStatus) status!: StorefrontStatus;
   @IsBoolean() orderingEnabled!: boolean;

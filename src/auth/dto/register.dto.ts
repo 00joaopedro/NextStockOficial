@@ -1,5 +1,16 @@
-import { IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
-import { LOCAL_PASSWORD_MAX_LENGTH, LOCAL_PASSWORD_MIN_LENGTH } from '../local-password';
+import {
+  IsEmail,
+  IsIn,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
+import {
+  LOCAL_PASSWORD_MAX_LENGTH,
+  LOCAL_PASSWORD_MIN_LENGTH,
+} from '../local-password';
 
 export class RegisterDto {
   @IsEmail()
@@ -13,7 +24,9 @@ export class RegisterDto {
 
   @IsString()
   @MinLength(2)
-  @MaxLength(120)
+  @MaxLength(30, {
+    message: 'O nome do negócio deve ter no máximo 30 caracteres.',
+  })
   companyName!: string;
 
   @IsString()

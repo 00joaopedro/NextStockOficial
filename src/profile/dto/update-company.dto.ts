@@ -11,7 +11,9 @@ export class UpdateCompanyDto {
   @IsOptional()
   @IsString()
   @MinLength(2)
-  @MaxLength(160)
+  @MaxLength(30, {
+    message: 'O nome do negócio deve ter no máximo 30 caracteres.',
+  })
   empresa?: string;
 
   @IsOptional()

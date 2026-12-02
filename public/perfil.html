@@ -41,7 +41,7 @@
             <div class="form-grid">
               <label class="full">Nome completo<input id="nomeCompleto"></label>
               <label class="full">E-mail de acesso<input id="profileEmail" type="email" readonly></label>
-              <label>Empresa<input id="empresa"></label>
+              <label>Empresa<input id="empresa" maxlength="30"></label>
               <label>CNPJ<input id="cnpj"></label>
               <label>E-mail comercial<input id="email" type="email"></label>
               <label>Contato<input id="contato"></label>
@@ -54,7 +54,7 @@
             <p class="helper">Publique os produtos desta filial e compartilhe o link para receber pedidos.</p>
             <form id="storefrontForm">
               <div class="form-grid">
-                <label>Nome público da loja<input id="storefrontName" maxlength="120" required></label>
+                <label>Nome público da loja<input id="storefrontName" maxlength="30" required></label>
                 <label>Endereço do link<input id="storefrontSlug" maxlength="63" placeholder="minha-loja" pattern="[a-z0-9]+(-[a-z0-9]+)*" required></label>
                 <label>Disponibilidade<select id="storefrontStatus"><option value="draft">Rascunho</option><option value="active">Publicada</option><option value="paused">Pausada</option><option value="suspended">Suspensa</option><option value="archived">Arquivada</option></select></label>
                 <label>Atendimento<select id="storefrontFulfillment"><option value="pickup">Retirada</option><option value="delivery">Entrega</option><option value="both">Retirada e entrega</option></select></label>
@@ -174,7 +174,7 @@
     </main>
   </div>
   <script src="./dist/session-state.js"></script>
-  <script src="./Js/perfil.js?v=05f9b5a929" defer></script>
+  <script src="./Js/perfil.js?v=bbfda8f9a4" defer></script>
   <script type="module" src="./dist/sidebar.js"></script>
 </body>
 </html>
