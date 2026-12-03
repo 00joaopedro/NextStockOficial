@@ -14,6 +14,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { DeliveryAddressDto } from '../../storefront/dto/storefront-public.dto';
 import { OrderPaymentMethod } from '@prisma/client';
 
 export class CreateOrderItemDto {
@@ -28,6 +29,10 @@ export class CreateOrderItemDto {
 }
 
 export class CreateOrderDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DeliveryAddressDto)
+  deliveryAddress?: DeliveryAddressDto;
   @IsString()
   @MaxLength(160)
   customerName!: string;

@@ -983,6 +983,7 @@
               customerName: clientData.fullName,
               customerEmail: clientData.email,
               customerPhone: clientData.phone,
+              deliveryAddress: { postalCode: clientData.cep, state: clientData.state.toUpperCase(), city: clientData.city, neighborhood: clientData.neighborhood, number: clientData.houseNumber, street: clientData.street, complement: clientData.complement },
               paymentMethod: "other",
               notes: "Pedido criado em produtos.html",
               items: orderPayload.items.map(item => ({

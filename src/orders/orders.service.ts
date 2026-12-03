@@ -206,6 +206,9 @@ export class OrdersService {
           tenantId: context.tenantId,
           branchId: context.branchId!,
           customerName: dto.customerName.trim(),
+          deliveryAddress: dto.deliveryAddress
+            ? (dto.deliveryAddress as unknown as Prisma.InputJsonValue)
+            : Prisma.JsonNull,
           customerDocument: clean(dto.customerDocument),
           customerPhone: clean(dto.customerPhone),
           customerEmail: clean(dto.customerEmail)?.toLowerCase() ?? null,
@@ -980,6 +983,8 @@ export class OrdersService {
       customerDocument: order.customerDocument,
       customerPhone: order.customerPhone,
       customerEmail: order.customerEmail,
+      deliveryAddress: order.deliveryAddress,
+      fulfillmentType: order.fulfillmentType,
       paymentMethod: order.paymentMethod,
       paymentStatus: orderPaymentState(order),
       source: order.source,

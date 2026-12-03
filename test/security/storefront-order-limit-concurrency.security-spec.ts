@@ -268,7 +268,7 @@ describe('RC-015 through the real StorefrontService', () => {
     else await expect(result).resolves.toBeDefined();
   });
 
-  it('excludes soft-deleted and orders outside the rolling window', async () => {
+  it('excludes soft-deleted orders but counts older active orders', async () => {
     const fixture = await createFixture(20);
     await seedOrders(fixture, 2, { deletedAt: new Date() });
     await seedOrders(fixture, 2, {
@@ -284,7 +284,7 @@ describe('RC-015 through the real StorefrontService', () => {
     ).resolves.toBeDefined();
   });
 
-  it('uses an inclusive deterministic cutoff and excludes one millisecond before it', async () => {
+  it('keeps active orders counted even before the former 30-day cutoff', async () => {
     const operationTime = new Date('2026-08-03T12:00:00.000Z');
     const cutoff = new Date(operationTime.getTime() - 30 * 86400000);
     const inclusiveFixture = await createFixture(20);
@@ -314,7 +314,7 @@ describe('RC-015 through the real StorefrontService', () => {
         buildDto(beforeFixture),
         {},
       ),
-    ).resolves.toBeDefined();
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('keeps tenant/storefront/branch scopes independent for the same phone', async () => {
