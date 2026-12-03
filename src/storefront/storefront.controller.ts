@@ -57,6 +57,25 @@ export class StorefrontAdminController {
   ) {
     return this.service.upsertAdmin(req.user, dto, branchId);
   }
+  @Delete('aliases/:slug')
+  @Roles(Role.Admin)
+  @UseGuards(PreviewMutationGuard)
+  deleteAlias(
+    @Req() req: Request,
+    @Param('slug') slug: string,
+    @Headers('x-nextstock-branch-id') branchId?: string,
+  ) {
+    return this.service.deleteAlias(req.user, slug, branchId);
+  }
+  @Delete()
+  @Roles(Role.Admin)
+  @UseGuards(PreviewMutationGuard)
+  deletePublicLink(
+    @Req() req: Request,
+    @Headers('x-nextstock-branch-id') branchId?: string,
+  ) {
+    return this.service.deletePublicLink(req.user, branchId);
+  }
   @Get('products') @Roles(Role.Admin) products(
     @Req() req: Request,
     @Headers('x-nextstock-branch-id') branchId?: string,
@@ -139,9 +158,7 @@ export class StorefrontPublicController {
     await this.payments.authorize(slug, reference, token);
     const file = await (
       req as unknown as {
-        file(
-          options: object,
-        ): Promise<
+        file(options: object): Promise<
           | {
               fieldname: string;
               mimetype: string;

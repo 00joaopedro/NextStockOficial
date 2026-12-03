@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
@@ -12,9 +12,13 @@ import {
   Min,
 } from 'class-validator';
 import { StorefrontStatus } from '@prisma/client';
+import { normalizePublicSlug } from '../storefront-slug';
 
 export class UpsertStorefrontDto {
   @IsUUID() branchId!: string;
+  @Transform(({ value }) =>
+    typeof value === 'string' ? normalizePublicSlug(value) : value,
+  )
   @IsString()
   @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   @MaxLength(63)

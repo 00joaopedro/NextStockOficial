@@ -62,20 +62,16 @@
                   <p id="storefrontPreviewHint" class="helper">Prévia do título. Nome e cor só serão publicados ao salvar a loja pública.</p>
                   <div class="storefront-title-preview"><h2 id="storefrontTitlePreview">Nome da loja</h2></div>
                 </div>
-                <label>Endereço do link<input id="storefrontSlug" maxlength="63" placeholder="minha-loja" pattern="[a-z0-9]+(-[a-z0-9]+)*" required></label>
-                <label>Disponibilidade<select id="storefrontStatus"><option value="draft">Rascunho</option><option value="active">Publicada</option><option value="paused">Pausada</option><option value="suspended">Suspensa</option><option value="archived">Arquivada</option></select></label>
+                <label>Endereço do link (opcional)<input id="storefrontSlug" maxlength="63" placeholder="Ex.: Maximus 4"></label>
+                <p id="storefrontLinkPreview" class="helper full"></p><label>Disponibilidade<select id="storefrontStatus"><option value="draft">Rascunho</option><option value="active">Publicada</option><option value="paused">Pausada</option><option value="suspended">Suspensa</option><option value="archived">Arquivada</option></select></label>
                 <label>Atendimento<select id="storefrontFulfillment"><option value="pickup">Retirada</option><option value="delivery">Entrega</option><option value="both">Retirada e entrega</option></select></label>
               </div>
-              <div class="actions"><button id="saveStorefrontBtn" type="submit">Salvar loja pública</button></div>
+              <div class="actions"><button id="saveStorefrontBtn" type="submit">Salvar loja pública</button><button id="deleteStorefrontLink" type="button" class="danger">Excluir link público</button></div>
             </form>
             <p id="storefrontStatusMessage" role="status" aria-live="polite"></p>
             <label>Link dos produtos<input id="storefrontLink" readonly></label>
             <div class="actions"><button id="copyStorefrontLinkBtn" type="button">Copiar link</button><a id="openStorefrontLink" target="_blank" rel="noopener noreferrer" hidden>Abrir produtos públicos</a></div>
-            <details id="storefrontProductDetails" hidden>
-              <summary>Produtos publicados</summary>
-              <p class="helper">Marque os produtos que os clientes poderão comprar.</p>
-              <div id="storefrontProducts" class="payment-list"></div>
-            </details>
+            <div id="storefrontAliases"></div><p class="helper">Todos os produtos desta filial aparecem automaticamente na loja pública. Altere os produtos no cadastro.</p>
           </section>
 
           <section class="card" id="pixSettingsPanel" hidden aria-labelledby="pixSettingsTitle">
@@ -181,7 +177,7 @@
     </main>
   </div>
   <script src="./dist/session-state.js"></script>
-  <script src="./Js/perfil.js?v=c6101d9f6e" defer></script>
+  <script src="./Js/perfil.js?v=9b468653dd" defer></script>
   <script type="module" src="./dist/sidebar.js"></script>
 </body>
 </html>

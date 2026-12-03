@@ -623,7 +623,8 @@ export class OrdersService {
         context.branchId!,
         existing.items.map((item) => ({
           productId: item.productId,
-          delta: item.quantity,
+          delta: Number(item.quantityDecimal ?? item.quantity),
+          decimal: item.quantityDecimal != null,
         })),
       );
 
@@ -882,7 +883,7 @@ export class OrdersService {
     tx: PrismaTx,
     tenantId: string,
     branchId: string,
-    deltas: Array<{ productId: string; delta: number }>,
+    deltas: Array<{ productId: string; delta: number; decimal?: boolean }>,
   ) {
     for (const delta of [...deltas].sort((a, b) =>
       a.productId.localeCompare(b.productId),
@@ -897,7 +898,9 @@ export class OrdersService {
             : {}),
         },
         data: {
-          quantity: { increment: delta.delta },
+          ...(delta.decimal
+            ? { quantityDecimal: { increment: delta.delta } }
+            : { quantity: { increment: delta.delta } }),
         },
       });
 
@@ -1008,7 +1011,7 @@ export class OrdersService {
         name: item.productNameSnapshot,
         skuSnapshot: item.skuSnapshot,
         barcodeSnapshot: item.barcodeSnapshot,
-        quantity: item.quantity,
+        quantity: Number(item.quantityDecimal ?? item.quantity),
         unitPriceCents: item.unitPriceCents,
         totalPriceCents: item.totalPriceCents,
         unitPrice: centsToMoneyNumber(item.unitPriceCents),

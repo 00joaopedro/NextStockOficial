@@ -67,7 +67,35 @@ export class StorefrontService {
     const storefront = await this.prisma.storefront.findUnique({
       where: { branchId: context.branchId! },
     });
-    return { ok: true, storefront };
+    const publicAvailability = {
+      available: false,
+      message: 'Configure e publique a loja para disponibilizar o link.',
+    };
+    if (storefront?.status === StorefrontStatus.active) {
+      const entitlement = await this.billing.forTenant(context.tenantId);
+      publicAvailability.available =
+        entitlement.allowed &&
+        !!entitlement.subscription &&
+        process.env.STOREFRONT_PUBLIC_READ_ENABLED !== 'false' &&
+        context.mode !== SystemMode.visualizacao;
+      publicAvailability.message = publicAvailability.available
+        ? 'Loja disponível para clientes.'
+        : 'Link indisponível: confira a assinatura, o modo de visualização e a liberação da loja pública.';
+    }
+    const aliases =
+      storefront && storefront.status !== StorefrontStatus.archived
+        ? await this.prisma.storefrontSlugRedirect.findMany({
+            where: { storefrontId: storefront.id },
+            select: { oldSlug: true },
+          })
+        : [];
+    return {
+      ok: true,
+      storefront:
+        storefront?.status === StorefrontStatus.archived ? null : storefront,
+      publicAvailability,
+      aliases,
+    };
   }
 
   async upsertAdmin(
@@ -78,29 +106,44 @@ export class StorefrontService {
     const context = await this.adminContext(user, selectedBranchId, true);
     if (dto.branchId !== context.branchId)
       throw new ForbiddenException('A filial deve ser a filial autenticada.');
-    const slug = normalizePublicSlug(dto.publicSlug);
+    const slug = normalizePublicSlug(dto.publicSlug || dto.publicName || '');
     if (!assertPublicSlug(slug))
-      throw new BadRequestException('Slug publico invalido ou reservado.');
+      throw new BadRequestException(
+        'Informe um endereço de 3 a 63 caracteres com letras ou números. Esse nome pode estar reservado.',
+      );
     if (!dto.pickupEnabled && !dto.deliveryEnabled)
       throw new BadRequestException('Habilite retirada ou entrega.');
     if (dto.status === StorefrontStatus.active && !dto.orderingEnabled)
       throw new BadRequestException('Uma vitrine ativa deve aceitar pedidos.');
-    const existing = await this.prisma.storefront.findUnique({
-      where: { branchId: context.branchId! },
-    });
     try {
       const storefront = await this.prisma.$transaction(async (tx) => {
-        if (existing && existing.publicSlug !== slug) {
+        // Serialize namespace changes across primary links and aliases.
+        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(836529841::bigint)`;
+        const existing = await tx.storefront.findUnique({
+          where: { branchId: context.branchId! },
+        });
+        const alias = await tx.storefrontSlugRedirect.findUnique({
+          where: { oldSlug: slug },
+        });
+        if (alias && alias.storefrontId !== existing?.id)
+          throw new ConflictException(
+            'Este endereço pertence a outra loja. Escolha outro nome.',
+          );
+        if (
+          existing &&
+          existing.status !== StorefrontStatus.archived &&
+          existing.publicSlug !== slug
+        ) {
           await tx.storefrontSlugRedirect.upsert({
             where: { oldSlug: existing.publicSlug },
             create: {
               storefrontId: existing.id,
               oldSlug: existing.publicSlug,
-              expiresAt: new Date(Date.now() + 180 * 86400000),
+              expiresAt: null,
             },
             update: {
               storefrontId: existing.id,
-              expiresAt: new Date(Date.now() + 180 * 86400000),
+              expiresAt: null,
             },
           });
         }
@@ -142,9 +185,64 @@ export class StorefrontService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       )
-        throw new ConflictException('Slug publico ja esta em uso.');
+        throw new ConflictException(
+          'Este endereço já está em uso. Escolha outro nome.',
+        );
       throw error;
     }
+  }
+
+  async deleteAlias(
+    user: AuthenticatedUser | undefined,
+    alias: string,
+    selectedBranchId?: string,
+  ) {
+    const context = await this.adminContext(user, selectedBranchId, true);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(836529841::bigint)`;
+      const store = await tx.storefront.findUnique({
+        where: { branchId: context.branchId! },
+      });
+      if (store)
+        await tx.storefrontSlugRedirect.deleteMany({
+          where: {
+            storefrontId: store.id,
+            oldSlug: normalizePublicSlug(alias),
+          },
+        });
+    });
+    return { ok: true };
+  }
+  async deletePublicLink(
+    user: AuthenticatedUser | undefined,
+    selectedBranchId?: string,
+  ) {
+    const context = await this.adminContext(user, selectedBranchId, true);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(836529841::bigint)`;
+      const store = await tx.storefront.findUnique({
+        where: { branchId: context.branchId! },
+      });
+      if (!store || store.status === StorefrontStatus.archived) return;
+      await tx.storefrontSlugRedirect.deleteMany({
+        where: { storefrontId: store.id },
+      });
+      await tx.storefront.update({
+        where: { id: store.id },
+        data: { status: StorefrontStatus.archived, orderingEnabled: false },
+      });
+      await this.auditOutbox.enqueue(tx, {
+        operationId: `storefront:delete:${store.id}:${Date.now()}`,
+        eventType: 'storefront.link_deleted',
+        action: 'delete_public_link',
+        outcome: AuditOutcome.SUCCESS,
+        tenantId: context.tenantId,
+        branchId: context.branchId!,
+        targetType: 'storefront',
+        targetId: store.id,
+      });
+    });
+    return { ok: true };
   }
 
   async listAdminProducts(
@@ -195,7 +293,7 @@ export class StorefrontService {
     });
     if (!product)
       throw new NotFoundException('Produto nao encontrado nesta filial.');
-    const slug = normalizePublicSlug(dto.publicSlug);
+    const slug = normalizePublicSlug(dto.publicSlug || dto.publicName || '');
     if (!assertPublicSlug(slug))
       throw new BadRequestException('Slug de produto invalido ou reservado.');
     if (
@@ -265,7 +363,7 @@ export class StorefrontService {
     const listings = await this.prisma.storefrontProduct.findMany({
       where: {
         storefrontId: storefront.id,
-        isPublished: true,
+
         product: {
           tenantId: storefront.tenantId,
           branchId: storefront.branchId,
@@ -296,6 +394,8 @@ export class StorefrontService {
             description: true,
             salePriceCents: true,
             quantity: true,
+            quantityDecimal: true,
+            isWeighable: true,
             category: true,
             unit: true,
             images: {
@@ -329,7 +429,7 @@ export class StorefrontService {
       where: {
         storefrontId: storefront.id,
         publicSlug: productSlug,
-        isPublished: true,
+
         product: {
           tenantId: storefront.tenantId,
           branchId: storefront.branchId,
@@ -349,6 +449,8 @@ export class StorefrontService {
             description: true,
             salePriceCents: true,
             quantity: true,
+            quantityDecimal: true,
+            isWeighable: true,
             category: true,
             unit: true,
             images: {
@@ -478,8 +580,7 @@ export class StorefrontService {
               where: {
                 storefrontId: storefront.id,
                 publicSlug: { in: normalizedItems.map((i) => i.productSlug) },
-                isPublished: true,
-                availableForOnlineOrder: true,
+
                 product: {
                   tenantId: storefront.tenantId,
                   branchId: storefront.branchId,
@@ -498,6 +599,8 @@ export class StorefrontService {
                     barcode: true,
                     salePriceCents: true,
                     quantity: true,
+                    quantityDecimal: true,
+                    isWeighable: true,
                   },
                 },
               },
@@ -510,22 +613,30 @@ export class StorefrontService {
             const priced = normalizedItems.map((requested) => {
               const listing = bySlug.get(requested.productSlug)!;
               if (
-                requested.quantity < listing.minimumOrderQuantity ||
-                (listing.maximumOrderQuantity &&
-                  requested.quantity > listing.maximumOrderQuantity)
+                (!listing.product.isWeighable &&
+                  !Number.isInteger(requested.quantity)) ||
+                requested.quantity <
+                  (listing.product.isWeighable ? 0.001 : 1) ||
+                requested.quantity > 9999
               )
                 throw new BadRequestException(
                   'Quantidade fora dos limites permitidos.',
                 );
               return {
                 productId: listing.product.id,
-                productNameSnapshot: listing.publicName ?? listing.product.name,
+                productNameSnapshot: listing.product.name,
                 skuSnapshot: listing.product.sku,
                 barcodeSnapshot: listing.product.barcode,
-                quantity: requested.quantity,
+                quantity: Number.isInteger(requested.quantity)
+                  ? requested.quantity
+                  : 1,
+                quantityDecimal: listing.product.isWeighable
+                  ? new Prisma.Decimal(requested.quantity)
+                  : null,
                 unitPriceCents: listing.product.salePriceCents,
-                totalPriceCents:
+                totalPriceCents: Math.round(
                   listing.product.salePriceCents * requested.quantity,
+                ),
               };
             });
             for (const item of priced) {
@@ -534,9 +645,13 @@ export class StorefrontService {
                   id: item.productId,
                   tenantId: storefront.tenantId,
                   branchId: storefront.branchId,
-                  quantity: { gte: item.quantity },
+                  ...(item.quantityDecimal
+                    ? { quantityDecimal: { gte: item.quantityDecimal } }
+                    : { quantity: { gte: item.quantity } }),
                 },
-                data: { quantity: { decrement: item.quantity } },
+                data: item.quantityDecimal
+                  ? { quantityDecimal: { decrement: item.quantityDecimal } }
+                  : { quantity: { decrement: item.quantity } },
               });
               if (changed.count !== 1)
                 throw new ConflictException(
@@ -561,6 +676,7 @@ export class StorefrontService {
             let pixPayload: string | null = null;
             let pixReceiverName: string | null = null;
             if (paymentMethod === OrderPaymentMethod.pix) {
+              await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${storefront.tenantId + ':' + storefront.branchId}, 0))`;
               const settings = await tx.branchPixSettings.findFirst({
                 where: {
                   tenantId: storefront.tenantId,
@@ -757,6 +873,7 @@ export class StorefrontService {
           select: {
             productNameSnapshot: true,
             quantity: true,
+            quantityDecimal: true,
             unitPriceCents: true,
             totalPriceCents: true,
           },
@@ -820,7 +937,9 @@ export class StorefrontService {
             tenantId: storefront.tenantId,
             branchId: storefront.branchId,
           },
-          data: { quantity: { increment: item.quantity } },
+          data: item.quantityDecimal
+            ? { quantityDecimal: { increment: item.quantityDecimal } }
+            : { quantity: { increment: item.quantity } },
         });
       const order = await tx.order.findUniqueOrThrow({
         where: { id: existing.id },
@@ -937,19 +1056,28 @@ export class StorefrontService {
     );
     return {
       slug: item.publicSlug,
-      name: item.publicName ?? item.product.name,
-      description: item.publicDescription ?? item.product.description,
+      name: item.product.name,
+      description: item.product.description,
       priceCents: item.product.salePriceCents,
       currency: 'BRL',
       category: item.product.category,
       unit: item.product.unit || 'UN',
       available:
-        item.availableForOnlineOrder &&
-        item.product.quantity >= item.minimumOrderQuantity,
-      minimumOrderQuantity: item.minimumOrderQuantity,
+        Number(
+          item.product.isWeighable
+            ? item.product.quantityDecimal
+            : item.product.quantity,
+        ) >= (item.product.isWeighable ? 0.001 : 1),
+      isWeighable: item.product.isWeighable === true,
+      quantityStep: item.product.isWeighable ? 0.001 : 1,
+      minimumOrderQuantity: item.product.isWeighable ? 0.001 : 1,
       maximumOrderQuantity: Math.min(
-        item.maximumOrderQuantity ?? 9999,
-        item.product.quantity,
+        9999,
+        Number(
+          item.product.isWeighable
+            ? item.product.quantityDecimal
+            : item.product.quantity,
+        ),
       ),
       images: images.filter(Boolean),
     };
@@ -1041,7 +1169,9 @@ export class StorefrontService {
               tenantId: order.tenantId,
               branchId: order.branchId,
             },
-            data: { quantity: { increment: item.quantity } },
+            data: item.quantityDecimal
+              ? { quantityDecimal: { increment: item.quantityDecimal } }
+              : { quantity: { increment: item.quantity } },
           });
       });
   }
@@ -1067,13 +1197,19 @@ function aggregateItems(
   if (
     [...values.values()].some(
       (quantity) =>
-        !Number.isInteger(quantity) || quantity < 1 || quantity > 9999,
+        !Number.isFinite(quantity) ||
+        quantity < 0.001 ||
+        quantity > 9999 ||
+        Math.abs(quantity * 1000 - Math.round(quantity * 1000)) > 0.000001,
     )
   ) {
     throw new BadRequestException('Quantidade fora do limite por produto.');
   }
   return [...values]
-    .map(([productSlug, quantity]) => ({ productSlug, quantity }))
+    .map(([productSlug, quantity]) => ({
+      productSlug,
+      quantity: Math.round(quantity * 1000) / 1000,
+    }))
     .sort((a, b) => a.productSlug.localeCompare(b.productSlug));
 }
 function stableJson(value: unknown): string {

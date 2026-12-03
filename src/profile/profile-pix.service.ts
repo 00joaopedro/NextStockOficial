@@ -58,7 +58,23 @@ export class ProfilePixService {
         revision: true,
       },
     });
-    return { ok: true, pix };
+    const pendingPixOrders = await this.prisma.order.count({
+      where: {
+        tenantId: context.tenantId,
+        branchId: context.branchId!,
+        source: 'storefront_guest',
+        paymentMethod: 'pix',
+        deletedAt: null,
+        OR: [
+          {
+            status: { in: ['pending', 'preparing'] },
+            reservationExpiresAt: { gt: new Date() },
+          },
+          { status: 'delivered', sale: { is: null } },
+        ],
+      },
+    });
+    return { ok: true, pix, pendingPixOrders };
   }
 
   async save(
@@ -78,6 +94,7 @@ export class ProfilePixService {
     };
     try {
       await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${scope.tenantId + ':' + scope.branchId}, 0))`;
         if (dto.revision) {
           const result = await tx.branchPixSettings.updateMany({
             where: { ...scope, revision: dto.revision },
@@ -124,6 +141,7 @@ export class ProfilePixService {
     if (!revision) throw new ConflictException(changedMessage);
     const scope = { tenantId: context.tenantId, branchId: context.branchId! };
     await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${scope.tenantId + ':' + scope.branchId}, 0))`;
       const result = await tx.branchPixSettings.deleteMany({
         where: { ...scope, revision },
       });

@@ -548,8 +548,10 @@ export class SalesService {
                 unitPriceCents: item.unitPriceCents,
                 totalPriceCents: item.totalPriceCents,
                 unitCostCentsSnapshot: item.product.costPriceCents,
-                totalCostCentsSnapshot:
-                  item.product.costPriceCents * item.quantity,
+                totalCostCentsSnapshot: Math.round(
+                  item.product.costPriceCents *
+                    Number(item.quantityDecimal ?? item.quantity),
+                ),
               })),
             },
             payments: {

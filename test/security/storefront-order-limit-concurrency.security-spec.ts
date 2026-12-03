@@ -522,8 +522,15 @@ describe('RC-015 through the real StorefrontService', () => {
         pickupEnabled: true,
       },
     });
-    const listing = await prismaA.storefrontProduct.create({
-      data: {
+    const listing = await prismaA.storefrontProduct.upsert({
+      where: {
+        storefrontId_productId: {
+          storefrontId: storefront.id,
+          productId: product.id,
+        },
+      },
+      update: { publicSlug: 'rc015-product' },
+      create: {
         storefrontId: storefront.id,
         productId: product.id,
         publicSlug: `product-${randomUUID()}`,
