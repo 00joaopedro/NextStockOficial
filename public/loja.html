@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>Produtos — NextStock</title>
-  <link rel="stylesheet" href="/storefront.css?v=e4a0a7b244">
+  <link rel="stylesheet" href="/storefront.css?v=59d3ced4d8">
   <link rel="stylesheet" href="/Css/mobile-portrait.css">
 </head>
 <body>
@@ -19,10 +19,12 @@
     </nav>
   </header>
   <main>
-    <section class="filters" aria-label="Pesquisa">
+    <form id="catalogFilters" class="filters" aria-label="Pesquisa e filtros">
       <label>Pesquisar produtos<input id="search" maxlength="80"></label>
-      <button id="searchButton" type="button">Buscar</button>
-    </section>
+      <label>Preço máximo (R$)<input id="maxPriceFilter" type="text" inputmode="decimal" maxlength="20" placeholder="Ex.: 50,00"></label>
+      <label>Marca<select id="brandFilter"><option value="">Todas as marcas</option></select></label>
+      <div class="filter-actions"><button id="searchButton" type="submit">Aplicar filtros</button><button id="clearFilters" type="button" class="secondary">Limpar filtros</button></div>
+    </form>
     <p id="message" role="status" aria-live="polite"></p>
     <button id="retryStore" type="button" hidden>Tentar novamente</button>
     <section id="products" class="grid" aria-label="Produtos"></section>
@@ -110,6 +112,6 @@
     <button id="refreshPayment" type="button">Atualizar situação</button>
     <button id="cancelOrder" class="danger" type="button">Cancelar pedido</button>
   </dialog>
-  <script src="/storefront.js?v=ea4fc8442c" defer></script>
+  <script src="/storefront.js?v=f023587c9a" defer></script>
 </body>
 </html>

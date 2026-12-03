@@ -22,6 +22,7 @@ import {
 } from '@prisma/client';
 import { storefrontAvailability } from './storefront-availability';
 import { storefrontRuntime } from '../config/storefront-runtime';
+import { brandKey, catalogBrands } from './storefront-filters';
 import { publicStorefrontUrl } from './storefront-url';
 import { buildPixPayload } from './pix-payload';
 import { createHash, createHmac, randomBytes } from 'crypto';
@@ -367,12 +368,32 @@ export class StorefrontService {
     const limit = query.page ? 12 : (query.limit ?? 12);
     const requestedPage = query.page ?? 1;
     const cursor = decodeCursor(query.cursor);
+    // Group only brands belonging to this public catalog, independently of
+    // page/search/price. Keep all legacy casing/spacing variants in each group.
+    const brandRows = await this.prisma.product.groupBy({
+      by: ['brand'],
+      where: {
+        tenantId: storefront.tenantId,
+        branchId: storefront.branchId,
+        storefrontListings: { some: { storefrontId: storefront.id } },
+      },
+      orderBy: { brand: 'asc' },
+    });
+    const brands = catalogBrands(brandRows);
+    const selectedBrand = query.brand?.trim() ? brandKey(query.brand) : null;
+    const variants = selectedBrand
+      ? brands.find((b) => b.value === selectedBrand)?.variants || []
+      : null;
     const where: Prisma.StorefrontProductWhereInput = {
       storefrontId: storefront.id,
 
       product: {
         tenantId: storefront.tenantId,
         branchId: storefront.branchId,
+        ...(query.maxPriceCents !== undefined
+          ? { salePriceCents: { lte: query.maxPriceCents } }
+          : {}),
+        ...(variants ? { brand: { in: variants } } : {}),
         ...(query.q
           ? { name: { contains: query.q.trim(), mode: 'insensitive' } }
           : {}),
@@ -433,6 +454,7 @@ export class StorefrontService {
     return {
       page: requestedPage,
       pageSize: limit,
+      brands: brands.map(({ value, label }) => ({ value, label })),
       total,
       totalPages: total === undefined ? undefined : Math.ceil(total / limit),
       store: this.publicStore(storefront),

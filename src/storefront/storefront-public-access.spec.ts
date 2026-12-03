@@ -42,6 +42,7 @@ describe('Public storefront with real tenant billing policy', () => {
       pickupEnabled: true,
     };
     const prisma = {
+      product: { groupBy: jest.fn().mockResolvedValue([]) },
       storefront: { findUnique: jest.fn().mockResolvedValue(store) },
       storefrontSlugRedirect: {
         findUnique: jest.fn(),

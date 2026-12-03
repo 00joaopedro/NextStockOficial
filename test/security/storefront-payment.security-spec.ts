@@ -860,6 +860,102 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
       new Set([...first.products, ...second.products].map((p) => p.slug)).size,
     ).toBe(14);
   });
+  it('filtra todo o catálogo por preço e marca normalizada antes de paginar sem vazar outra loja', async () => {
+    const brands = [' Nike  Sports ', 'NIKE SPORTS', 'nike sports'];
+    for (let i = 0; i < 26; i++) {
+      const product = await createProduct(prisma!, {
+        tenant: fixture.tenant,
+        branch: fixture.branch,
+      });
+      await prisma!.product.update({
+        where: { id: product.id },
+        data: {
+          brand: brands[i % brands.length],
+          name: 'Tênis ' + i,
+          salePriceCents: i === 25 ? 5001 : 5000,
+        },
+      });
+    }
+    const other = await createTenant(prisma!);
+    const otherBranch = await createBranch(prisma!, other);
+    const foreign = await createProduct(prisma!, {
+      tenant: other,
+      branch: otherBranch,
+    });
+    await prisma!.product.update({
+      where: { id: foreign.id },
+      data: { brand: 'Segredo Outra Loja', salePriceCents: 1 },
+    });
+    await prisma!.storefront.create({
+      data: {
+        tenantId: other.id,
+        branchId: otherBranch.id,
+        publicSlug: 'other-' + randomUUID(),
+        publicName: 'Outra',
+        status: StorefrontStatus.active,
+        orderingEnabled: true,
+        pickupEnabled: true,
+      },
+    });
+    const base =
+      '/api/public/storefronts/' + fixture.store.publicSlug + '/products';
+    const read = async (query: string) => {
+      const response = await app.inject({ method: 'GET', url: base + query });
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    };
+    const first = await read(
+      '?page=1&brand=NiKe%20%20Sports&maxPriceCents=5000',
+    );
+    const second = await read('?page=2&brand=nike%20sports&maxPriceCents=5000');
+    const third = await read('?page=3&brand=NIKE%20SPORTS&maxPriceCents=5000');
+    expect(first).toMatchObject({ total: 25, totalPages: 3, pageSize: 12 });
+    expect([
+      first.products.length,
+      second.products.length,
+      third.products.length,
+    ]).toEqual([12, 12, 1]);
+    expect(
+      new Set(
+        [...first.products, ...second.products, ...third.products].map(
+          (p) => p.slug,
+        ),
+      ).size,
+    ).toBe(25);
+    expect(first.brands).toHaveLength(1);
+    expect(first.brands[0].value).toBe('nike sports');
+    expect(JSON.stringify(first)).not.toContain('Segredo Outra Loja');
+    expect(
+      (await read('?page=1&maxPriceCents=1132')).products.map((p) => p.slug),
+    ).toContain('abacaxi');
+    expect((await read('?page=1&brand=unknown')).total).toBe(0);
+    expect(
+      (await read('?page=1&brand=nike%20sports&maxPriceCents=4999')).total,
+    ).toBe(0);
+    const search = await read(
+      '?page=1&brand=nike%20sports&maxPriceCents=5000&q=' +
+        encodeURIComponent('Tênis 24'),
+    );
+    expect(search.total).toBe(1);
+    for (const value of ['-1', '1.5', 'bad', '2147483648'])
+      expect(
+        (
+          await app.inject({
+            method: 'GET',
+            url: base + '?maxPriceCents=' + value,
+          })
+        ).statusCode,
+      ).toBe(400);
+    await prisma!.product.update({
+      where: { id: fixture.product.id },
+      data: { brand: 'Marca Nova', salePriceCents: 0 },
+    });
+    expect(
+      (await read('?page=1&brand=MARCA%20NOVA&maxPriceCents=0')).products.map(
+        (p) => p.slug,
+      ),
+    ).toContain('abacaxi');
+  });
   it('persiste endereço de retirada e apresenta nos detalhes administrativos', async () => {
     const address = {
       postalCode: '68500-000',

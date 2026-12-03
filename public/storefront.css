@@ -48,3 +48,6 @@ fieldset{border:1px solid #b9c9d4;border-radius:8px;display:grid;gap:10px}
 .customer-entry #closeCustomer{display:block}
 .customer-entry #cartItems,.customer-entry #cartTotal,.customer-entry #activeOrderCount,.customer-entry .checkout-only,.customer-entry #checkoutButton,.customer-entry #resumeCheckout{display:none!important}
 .customer-entry #confirmCustomer{background:#28a745;color:#fff}
+
+.filters>label{flex:1 1 180px;min-width:0}.filter-actions{display:flex;gap:10px;flex-wrap:wrap}.secondary{background:#e8f1f3;color:var(--navy)}
+@media(max-width:480px){.filters>label,.filter-actions{flex-basis:100%}.filter-actions button{flex:1}}

@@ -12,6 +12,7 @@
   let attempt = read(attemptKey, null);
   let store = null;
   let currentPage = 1;
+  let filters = { q: '', brand: '', maxPriceCents: null };
   let totalPages = 0;
   let catalogRequest = 0;
   let customerReady = false;
@@ -79,11 +80,14 @@
     setMessage('Carregando produtos…');
     try {
       const query = new URLSearchParams({ page: String(currentPage) });
-      if ($('search').value.trim()) query.set('q', $('search').value.trim());
+      if (filters.q) query.set('q', filters.q);
+      if (filters.brand) query.set('brand', filters.brand);
+      if (filters.maxPriceCents !== null) query.set('maxPriceCents', String(filters.maxPriceCents));
       const data = await api('/products?' + query);
       if (requestId !== catalogRequest) return;
       if (data.totalPages && currentPage > data.totalPages) { currentPage = data.totalPages; return load(false); }
       store = data.store;
+      renderBrandOptions(data.brands || []);
       $('retryStore').hidden = true;
       $('storeName').textContent = store.name;
       $('storeName').style.color = /^#[0-9a-f]{6}$/i.test(store.titleColor || '') ? store.titleColor : '#000000';
@@ -103,12 +107,39 @@
       if (!store.paymentMethods?.includes($('paymentMethod').value)) $('paymentMethod').value = 'cash';
       updateAddress();
       renderCart();
-      setMessage(data.products.length ? '' : 'Nenhum produto publicado.');
+      setMessage(data.products.length ? '' : (filters.q || filters.brand || filters.maxPriceCents !== null ? 'Nenhum produto encontrado com esses filtros. Ajuste ou limpe os filtros.' : 'Nenhum produto publicado.'));
       if (!orderIntentShown && store.orderingEnabled && !document.querySelector('dialog[open]')) {
         orderIntentShown = true;
         $('orderIntentDialog').showModal();
       }
     } catch (error) { if (requestId !== catalogRequest) return; $('storeName').textContent = store?.name || 'Loja indisponível'; setMessage(error.message, true); $('retryStore').hidden = false; }
+  }
+  function renderBrandOptions(brands) {
+    const select = $('brandFilter');
+    select.replaceChildren(new Option(brands.length ? 'Todas as marcas' : 'Nenhuma marca cadastrada', ''));
+    for (const brand of brands) select.add(new Option(brand.label, brand.value));
+    if (filters.brand && !brands.some(brand => brand.value === filters.brand)) select.add(new Option(filters.brand + ' (não disponível)', filters.brand));
+    select.value = filters.brand;
+    select.disabled = !brands.length && !filters.brand;
+  }
+  function applyFilters(event) {
+    event.preventDefault();
+    const input = $('maxPriceFilter');
+    const value = input.value.trim();
+    input.setCustomValidity('');
+    let cents = null;
+    if (value) {
+      if (!/^\d+(?:[.,]\d{1,2})?$/.test(value)) {
+        input.setCustomValidity('Informe um preço válido, por exemplo 50,00.');
+      } else {
+        const [whole, fraction = ''] = value.replace(',', '.').split('.');
+        cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+        if (!Number.isSafeInteger(cents) || cents > 2147483647) input.setCustomValidity('O preço informado ultrapassa o limite permitido.');
+      }
+      if (!input.reportValidity()) return;
+    }
+    filters = { q: $('search').value.trim(), brand: $('brandFilter').value, maxPriceCents: cents };
+    load(true);
   }
   function renderProduct(product) {
     const card = text('article', '', 'product');
@@ -396,7 +427,9 @@
   $('ordersButton').addEventListener('click', () => { loadOrders().catch(error => setMessage(error.message, true)); $('ordersPanel').scrollIntoView({ behavior: 'smooth' }); });
   $('loadOrders').addEventListener('click', () => loadOrders().catch(error => setMessage(error.message, true)));
   $('retryStore').addEventListener('click', () => load(true));
-  $('searchButton').addEventListener('click', () => load(true));
+  $('catalogFilters').addEventListener('submit', applyFilters);
+  $('maxPriceFilter').addEventListener('input', () => $('maxPriceFilter').setCustomValidity(''));
+  $('clearFilters').addEventListener('click', () => { $('catalogFilters').reset(); $('maxPriceFilter').setCustomValidity(''); filters = { q: '', brand: '', maxPriceCents: null }; load(true); });
   $('previousPage').addEventListener('click', () => { if (currentPage > 1) { currentPage--; load(false); } });
   $('nextPage').addEventListener('click', () => { if (currentPage < totalPages) { currentPage++; load(false); } });
   $('fulfillment').addEventListener('change', updateAddress);

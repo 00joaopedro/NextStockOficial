@@ -30,6 +30,8 @@ export class PublicProductsQueryDto {
   page?: number;
   @IsOptional() @IsString() @MaxLength(80) q?: string;
   @IsOptional() @IsString() @MaxLength(80) category?: string;
+  @IsOptional() @IsString() @MaxLength(100) brand?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(2147483647) maxPriceCents?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(40) limit?: number;
   @IsOptional() @IsString() @MaxLength(200) cursor?: string;
 }
