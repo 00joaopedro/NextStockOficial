@@ -21,6 +21,7 @@ import {
   SystemMode,
 } from '@prisma/client';
 import { storefrontAvailability } from './storefront-availability';
+import { storefrontRuntime } from '../config/storefront-runtime';
 import { publicStorefrontUrl } from './storefront-url';
 import { buildPixPayload } from './pix-payload';
 import { createHash, createHmac, randomBytes } from 'crypto';
@@ -89,6 +90,7 @@ export class StorefrontService {
       storefront:
         storefront?.status === StorefrontStatus.archived ? null : storefront,
       publicAvailability,
+      runtime: storefrontRuntime(),
       publicUrl:
         storefront && storefront.status !== StorefrontStatus.archived
           ? publicStorefrontUrl(storefront.publicSlug)
@@ -493,7 +495,7 @@ export class StorefrontService {
     dto: CreateGuestOrderDto,
     meta: RequestMeta,
   ) {
-    if (process.env.STOREFRONT_ORDERING_ENABLED === 'false')
+    if (!storefrontRuntime().orderingEnabled)
       throw new ServiceUnavailableException(
         'Pedidos online estao temporariamente indisponiveis.',
       );
@@ -984,7 +986,7 @@ export class StorefrontService {
     requireOrdering = false,
     requestId?: string,
   ) {
-    if (process.env.STOREFRONT_PUBLIC_READ_ENABLED === 'false')
+    if (!storefrontRuntime().publicReadEnabled)
       return this.publicUnavailable('DISABLED', requestId);
     const slug = normalizePublicSlug(slugInput);
     let storefront = await this.prisma.storefront.findUnique({
@@ -1043,6 +1045,10 @@ export class StorefrontService {
             : undefined,
       }),
     );
+    if (reason === 'DISABLED')
+      throw new ServiceUnavailableException(
+        'Loja temporariamente indisponível. Tente novamente mais tarde.',
+      );
     throw new NotFoundException(PUBLIC_NOT_FOUND);
   }
 
@@ -1064,7 +1070,8 @@ export class StorefrontService {
       name: storefront.publicName,
       titleColor: storefront.titleColor || '#000000',
       description: storefront.publicDescription,
-      orderingEnabled: storefront.orderingEnabled,
+      orderingEnabled:
+        storefront.orderingEnabled && storefrontRuntime().orderingEnabled,
       paymentMethods: [
         'cash',
         ...(storefront.branch.pixSettings ? ['pix'] : []),

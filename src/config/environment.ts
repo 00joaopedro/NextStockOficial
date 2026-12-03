@@ -1,4 +1,5 @@
 import * as Joi from 'joi';
+import { STOREFRONT_FLAG_DEFAULT } from './storefront-runtime';
 import { assertLocalJwtConfigured } from '../auth/local-jwt-config';
 import { getPasswordRecoveryRedirectUrl } from '../auth/password-recovery-url';
 
@@ -224,10 +225,10 @@ const schema = Joi.object({
   SESSION_ENFORCEMENT_ENABLED: Joi.string().valid('true', 'false').optional(),
   STOREFRONT_PUBLIC_READ_ENABLED: Joi.string()
     .valid('true', 'false')
-    .default('false'),
+    .default(STOREFRONT_FLAG_DEFAULT),
   STOREFRONT_ORDERING_ENABLED: Joi.string()
     .valid('true', 'false')
-    .default('false'),
+    .default(STOREFRONT_FLAG_DEFAULT),
   STOREFRONT_TOKEN_SECRET: Joi.string().min(32).allow('').optional(),
   DASHBOARD_CACHE_MODE: Joi.string()
     .valid('auto', 'local', 'disabled')

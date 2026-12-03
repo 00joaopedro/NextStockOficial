@@ -778,6 +778,62 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
       else process.env.BILLING_ENFORCEMENT_ENABLED = previous;
     }
   });
+  it('mantém API e diagnóstico coerentes com flags ausentes e navegação sem pedidos', async () => {
+    const previousRead = process.env.STOREFRONT_PUBLIC_READ_ENABLED;
+    const previousOrdering = process.env.STOREFRONT_ORDERING_ENABLED;
+    const previousBilling = process.env.BILLING_ENFORCEMENT_ENABLED;
+    const service = new StorefrontService(
+      prisma as any,
+      {} as any,
+      new BillingEntitlementService(prisma as any),
+      storage,
+      {} as any,
+    );
+    try {
+      process.env.BILLING_ENFORCEMENT_ENABLED = 'false';
+      delete process.env.STOREFRONT_PUBLIC_READ_ENABLED;
+      delete process.env.STOREFRONT_ORDERING_ENABLED;
+      const report = await prisma!.$transaction(async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        return storefrontDiagnostic(tx, fixture.store.publicSlug);
+      });
+      expect(report).toMatchObject({
+        found: true,
+        publicReadEnabled: false,
+        orderingEnabled: false,
+        orderingReady: false,
+        availability: { available: false, code: 'DISABLED' },
+      });
+      await expect(
+        service.getPublic(fixture.store.publicSlug),
+      ).rejects.toMatchObject({ status: 503 });
+      process.env.STOREFRONT_PUBLIC_READ_ENABLED = 'true';
+      const catalog = await service.listPublicProducts(
+        fixture.store.publicSlug,
+        { page: 1 },
+      );
+      expect(catalog.products).toHaveLength(1);
+      expect(catalog.store.orderingEnabled).toBe(false);
+      await expect(
+        service.createGuestOrder(
+          fixture.store.publicSlug,
+          undefined,
+          {} as any,
+          {},
+        ),
+      ).rejects.toMatchObject({ status: 503 });
+    } finally {
+      if (previousRead === undefined)
+        delete process.env.STOREFRONT_PUBLIC_READ_ENABLED;
+      else process.env.STOREFRONT_PUBLIC_READ_ENABLED = previousRead;
+      if (previousOrdering === undefined)
+        delete process.env.STOREFRONT_ORDERING_ENABLED;
+      else process.env.STOREFRONT_ORDERING_ENABLED = previousOrdering;
+      if (previousBilling === undefined)
+        delete process.env.BILLING_ENFORCEMENT_ENABLED;
+      else process.env.BILLING_ENFORCEMENT_ENABLED = previousBilling;
+    }
+  });
   it('pagina em 12 produtos sem repetição e aplica busca ao total', async () => {
     for (let i = 0; i < 13; i++)
       await createProduct(prisma!, {

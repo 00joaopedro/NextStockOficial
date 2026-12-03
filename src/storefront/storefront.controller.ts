@@ -101,13 +101,13 @@ export class StorefrontPublicController {
     private readonly service: StorefrontService,
     private readonly payments: StorefrontPaymentService,
   ) {}
-  @Get(':slug') @RateLimit({ max: 120, windowMs: 60000 }) get(
+  @Get(':slug') @Header('Cache-Control', 'no-store') @RateLimit({ max: 120, windowMs: 60000 }) get(
     @Param('slug') slug: string,
     @Req() req: Request,
   ) {
     return this.service.getPublic(slug, req.requestId);
   }
-  @Get(':slug/products') @RateLimit({ max: 120, windowMs: 60000 }) products(
+  @Get(':slug/products') @Header('Cache-Control', 'no-store') @RateLimit({ max: 120, windowMs: 60000 }) products(
     @Param('slug') slug: string,
     @Query() query: PublicProductsQueryDto,
     @Req() req: Request,

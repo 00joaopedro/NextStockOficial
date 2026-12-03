@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
+import { validateEnvironment } from '../../src/config/environment';
 import { storefrontDiagnostic } from '../../src/storefront/storefront-diagnostic';
 import {
   assertPublicSlug,
@@ -12,6 +13,7 @@ async function main() {
     throw new Error(
       'Informe somente o endereço da loja, por exemplo: maximus-4',
     );
+  validateEnvironment(process.env);
   const prisma = new PrismaClient();
   try {
     const report = await prisma.$transaction(
@@ -22,7 +24,11 @@ async function main() {
       { timeout: 15000 },
     );
     console.log(JSON.stringify(report, null, 2));
-    if (!report.availability.available || !report.catalogComplete)
+    if (
+      !report.availability.available ||
+      !report.catalogComplete ||
+      !report.orderingReady
+    )
       process.exitCode = 2;
   } finally {
     await prisma.$disconnect();
