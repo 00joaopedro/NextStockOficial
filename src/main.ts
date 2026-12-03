@@ -19,6 +19,7 @@ import {
 } from './config/trusted-proxy';
 import { processRole } from './config/process-role';
 import { registerPublicStatic } from './static/public-static';
+import { registerStorefrontCanonicalHost } from './storefront/storefront-url';
 
 async function bootstrap() {
   const role = processRole();
@@ -30,6 +31,7 @@ async function bootstrap() {
     AppModule,
     new FastifyAdapter({ trustProxy: trustedProxyForFastify() }),
   );
+  registerStorefrontCanonicalHost(app.getHttpAdapter().getInstance());
   await registerPublicStatic(app.getHttpAdapter().getInstance());
 
   app.useGlobalPipes(

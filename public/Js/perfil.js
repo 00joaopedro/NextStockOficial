@@ -236,14 +236,20 @@
   function normalizeStorefrontAddress(value) {
     return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   }
+  function storefrontLink(slug) {
+    const published = state.storefrontPublicUrl;
+    return published ? new URL('/loja/' + encodeURIComponent(slug), published).href
+      : new URL('/loja/' + encodeURIComponent(slug), location.origin).href;
+  }
   function previewStorefrontAddress() {
     const slug = normalizeStorefrontAddress(el.storefrontSlug.value || el.storefrontName.value);
-    $('storefrontLinkPreview').textContent = slug ? new URL('/loja/' + slug, location.origin).href : 'Informe o nome da loja para sugerir o endereço.';
+    $('storefrontLinkPreview').textContent = slug ? storefrontLink(slug) : 'Informe o nome da loja para sugerir o endereço.';
   }
   async function loadStorefront() {
     if (!state.canManage) return;
     const data = await api("/api/storefront");
     state.storefront = data.storefront;
+    state.storefrontPublicUrl = data.publicUrl || null;
     state.storefrontLoaded = true;
     const store = state.storefront;
     $('storefrontAliases').replaceChildren();
@@ -267,7 +273,7 @@
     $("deleteStorefrontLink").hidden = !store;
     el.storefrontStatus.value = store?.status || "draft";
     el.storefrontFulfillment.value = store?.pickupEnabled && store?.deliveryEnabled ? "both" : store?.deliveryEnabled ? "delivery" : "pickup";
-    el.storefrontLink.value = store ? new URL("/loja/" + encodeURIComponent(store.publicSlug), location.origin).href : "";
+    el.storefrontLink.value = store ? storefrontLink(store.publicSlug) : "";
     el.storefrontOpen.hidden = !store;
     if (store) el.storefrontOpen.href = el.storefrontLink.value;
 
@@ -282,7 +288,7 @@
     busy(true);
     try {
       const fulfillment = el.storefrontFulfillment.value;
-      await api("/api/storefront", {
+      const saved = await api("/api/storefront", {
         method: "POST", body: JSON.stringify({
           branchId: state.selectedBranch.id, publicName: clean(el.storefrontName.value), titleColor: el.storefrontTitleColor.value,
           publicSlug: normalizeStorefrontAddress(el.storefrontSlug.value || el.storefrontName.value), status: el.storefrontStatus.value,
@@ -291,7 +297,8 @@
         }),
       });
       await loadStorefront();
-      message("Configuração da loja pública salva.", "success");
+      const available = saved.publicAvailability?.available;
+      message(available ? "Loja salva e disponível para clientes." : "Configuração salva. " + (saved.publicAvailability?.message || "Confira a disponibilidade da loja abaixo."), available ? "success" : "warning");
     } finally { busy(false); }
   }
 

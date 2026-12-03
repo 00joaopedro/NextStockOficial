@@ -21,6 +21,7 @@ import {
   SystemMode,
 } from '@prisma/client';
 import { storefrontAvailability } from './storefront-availability';
+import { publicStorefrontUrl } from './storefront-url';
 import { buildPixPayload } from './pix-payload';
 import { createHash, createHmac, randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -67,20 +68,15 @@ export class StorefrontService {
     const context = await this.adminContext(user, branchId, false);
     const storefront = await this.prisma.storefront.findUnique({
       where: { branchId: context.branchId! },
+      include: {
+        tenant: { select: { mode: true } },
+        branch: { select: { isActive: true } },
+      },
     });
     const entitlement = storefront
-      ? await this.billing.forTenant(context.tenantId)
+      ? await this.billing.forTenantAccess(context.tenantId)
       : null;
-    const publicAvailability = storefrontAvailability(
-      storefront
-        ? {
-            ...storefront,
-            branch: { isActive: true },
-            tenant: { mode: context.mode },
-          }
-        : null,
-      entitlement,
-    );
+    const publicAvailability = storefrontAvailability(storefront, entitlement);
     const aliases =
       storefront && storefront.status !== StorefrontStatus.archived
         ? await this.prisma.storefrontSlugRedirect.findMany({
@@ -93,6 +89,10 @@ export class StorefrontService {
       storefront:
         storefront?.status === StorefrontStatus.archived ? null : storefront,
       publicAvailability,
+      publicUrl:
+        storefront && storefront.status !== StorefrontStatus.archived
+          ? publicStorefrontUrl(storefront.publicSlug)
+          : null,
       aliases,
     };
   }
@@ -178,7 +178,8 @@ export class StorefrontService {
           },
         });
       });
-      return { ok: true, storefront };
+      const result = await this.getAdmin(user, selectedBranchId);
+      return { ...result, storefront };
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -350,13 +351,17 @@ export class StorefrontService {
     }
   }
 
-  async getPublic(slug: string) {
-    const storefront = await this.resolvePublic(slug);
+  async getPublic(slug: string, requestId?: string) {
+    const storefront = await this.resolvePublic(slug, false, requestId);
     return { store: this.publicStore(storefront) };
   }
 
-  async listPublicProducts(slug: string, query: PublicProductsQueryDto) {
-    const storefront = await this.resolvePublic(slug);
+  async listPublicProducts(
+    slug: string,
+    query: PublicProductsQueryDto,
+    requestId?: string,
+  ) {
+    const storefront = await this.resolvePublic(slug, false, requestId);
     const limit = query.page ? 12 : (query.limit ?? 12);
     const requestedPage = query.page ?? 1;
     const cursor = decodeCursor(query.cursor);
@@ -974,9 +979,13 @@ export class StorefrontService {
     return { ok: true, reference: order.publicReference, status: order.status };
   }
 
-  async resolvePublic(slugInput: string, requireOrdering = false) {
+  async resolvePublic(
+    slugInput: string,
+    requireOrdering = false,
+    requestId?: string,
+  ) {
     if (process.env.STOREFRONT_PUBLIC_READ_ENABLED === 'false')
-      throw new NotFoundException(PUBLIC_NOT_FOUND);
+      return this.publicUnavailable('DISABLED', requestId);
     const slug = normalizePublicSlug(slugInput);
     let storefront = await this.prisma.storefront.findUnique({
       where: { publicSlug: slug },
@@ -1011,14 +1020,30 @@ export class StorefrontService {
         storefront = redirect.storefront;
     }
     const entitlement = storefront
-      ? await this.billing.forTenant(storefront.tenantId)
+      ? await this.billing.forTenantAccess(storefront.tenantId)
       : null;
-    if (!storefrontAvailability(storefront, entitlement).available)
-      throw new NotFoundException(PUBLIC_NOT_FOUND);
+    const availability = storefrontAvailability(storefront, entitlement);
+    if (!availability.available) {
+      return this.publicUnavailable(availability.code, requestId);
+    }
     if (!storefront) throw new NotFoundException(PUBLIC_NOT_FOUND);
     if (requireOrdering && !storefront.orderingEnabled)
       throw new ServiceUnavailableException('Pedidos online estao pausados.');
     return storefront;
+  }
+
+  private publicUnavailable(reason: string, requestId?: string): never {
+    this.logger.warn(
+      JSON.stringify({
+        event: 'storefront_public_unavailable',
+        reason,
+        requestId:
+          requestId && /^[a-zA-Z0-9_-]{1,80}$/.test(requestId)
+            ? requestId
+            : undefined,
+      }),
+    );
+    throw new NotFoundException(PUBLIC_NOT_FOUND);
   }
 
   private async adminContext(

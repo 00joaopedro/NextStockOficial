@@ -37,3 +37,14 @@ fieldset{border:1px solid #b9c9d4;border-radius:8px;display:grid;gap:10px}
 #storeName{color:#000000;background:#fff;border-radius:10px;padding:12px 16px}
 
 .grid{grid-template-columns:repeat(3,minmax(0,1fr))}#catalogPagination{justify-content:center;margin:20px 0;color:#071b31;background:#fff;padding:12px;border-radius:10px}@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.grid{grid-template-columns:minmax(0,1fr)}}
+
+.success{background:#28a745;color:#fff}
+#orderIntentDialog{padding:28px;text-align:center}
+#orderIntentTitle{font-size:clamp(1.25rem,4vw,1.6rem);margin:0 0 22px}
+.intent-actions{display:flex;justify-content:center;gap:12px}
+#customerDetails{display:grid;gap:12px}
+.customer-review{margin:0;padding:12px;background:#fff9e7;border:1px solid #f1df9b;border-radius:8px;text-align:center;color:#735509}
+#closeCustomer{display:none}
+.customer-entry #closeCustomer{display:block}
+.customer-entry #cartItems,.customer-entry #cartTotal,.customer-entry #activeOrderCount,.customer-entry .checkout-only,.customer-entry #checkoutButton,.customer-entry #resumeCheckout{display:none!important}
+.customer-entry #confirmCustomer{background:#28a745;color:#fff}

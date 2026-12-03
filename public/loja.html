@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>Produtos — NextStock</title>
-  <link rel="stylesheet" href="/storefront.css?v=332d9b764b">
+  <link rel="stylesheet" href="/storefront.css?v=e4a0a7b244">
   <link rel="stylesheet" href="/Css/mobile-portrait.css">
 </head>
 <body>
@@ -35,6 +35,14 @@
     </section>
   </main>
 
+  <dialog id="orderIntentDialog" aria-labelledby="orderIntentTitle">
+    <h2 id="orderIntentTitle">Deseja fazer um pedido?</h2>
+    <div class="intent-actions">
+      <button id="startOrder" class="success" type="button">Sim</button>
+      <button id="browseProducts" class="danger" type="button" autofocus>Não</button>
+    </div>
+  </dialog>
+
   <dialog id="quantityDialog" aria-labelledby="quantityTitle">
     <form method="dialog"><button class="close" aria-label="Fechar seleção de quantidade">×</button></form>
     <h2 id="quantityTitle">Quantidade</h2>
@@ -52,24 +60,28 @@
     <div id="cartItems"></div>
     <p id="cartTotal"></p><p id="activeOrderCount" role="status"></p>
     <form id="checkoutForm">
-      <label>Nome<input name="customerName" maxlength="120" required></label>
-      <label>Telefone<input name="customerPhone" inputmode="tel" maxlength="24" required></label>
-      <label>E-mail<input name="customerEmail" type="email" maxlength="160" required></label>
-      <label>Atendimento<select name="fulfillmentType" id="fulfillment"><option value="pickup">Retirada</option><option value="delivery">Entrega</option></select></label>
-      <fieldset id="address">
-        <legend>Endereço</legend>
-        <label>CEP<input name="postalCode" maxlength="12"></label>
-        <label>Rua<input name="street" maxlength="120"></label>
-        <label>Número<input name="number" maxlength="20"></label>
-        <label>Complemento (opcional)<input name="complement" maxlength="80"></label>
-        <label>Bairro<input name="neighborhood" maxlength="80"></label>
-        <label>Cidade<input name="city" maxlength="80"></label>
-        <label>UF<input name="state" maxlength="2"></label>
-      </fieldset>
-      <label>Pagamento<select id="paymentMethod" name="paymentMethod"><option value="cash">Dinheiro</option><option value="pix">Pix</option></select></label>
-      <label>Observação (opcional)<textarea name="notes" maxlength="500"></textarea></label>
+      <div id="customerDetails">
+        <label>E-mail<input name="customerEmail" type="email" maxlength="160" autocomplete="email" placeholder="email@exemplo.com" required></label>
+        <label>Nome completo<input name="customerName" maxlength="120" autocomplete="name" required></label>
+        <label>Número de celular<input name="customerPhone" type="tel" inputmode="tel" maxlength="24" autocomplete="tel" required></label>
+        <fieldset id="address">
+          <legend>Endereço</legend>
+          <label>CEP<input name="postalCode" maxlength="12" inputmode="numeric" autocomplete="postal-code"></label>
+          <label>Estado (UF)<input name="state" maxlength="2" autocomplete="address-level1"></label>
+          <label>Cidade<input name="city" maxlength="80" autocomplete="address-level2"></label>
+          <label>Bairro<input name="neighborhood" maxlength="80" autocomplete="address-level3"></label>
+          <label>Número da casa<input name="number" maxlength="20"></label>
+          <label>Rua<input name="street" maxlength="120" autocomplete="address-line1"></label>
+          <label>Complemento (opcional)<input name="complement" maxlength="80" autocomplete="address-line2"></label>
+        </fieldset>
+        <p class="customer-review">Revise os dados por segurança.</p>
+      </div>
+      <label class="checkout-only">Atendimento<select name="fulfillmentType" id="fulfillment"><option value="pickup">Retirada</option><option value="delivery">Entrega</option></select></label>
+      <label class="checkout-only">Pagamento<select id="paymentMethod" name="paymentMethod"><option value="cash">Dinheiro</option><option value="pix">Pix</option></select></label>
+      <label class="checkout-only">Observação (opcional)<textarea name="notes" maxlength="500"></textarea></label>
       <p id="checkoutMessage" role="status" aria-live="polite"></p>
       <button id="confirmCustomer" type="button">Confirmar dados do cliente</button>
+      <button id="closeCustomer" class="danger" type="button">Fechar</button>
       <button id="checkoutButton" type="submit">Confirmar pedido</button>
       <button id="resumeCheckout" type="button" hidden>Retomar confirmação do pedido</button>
     </form>
@@ -98,6 +110,6 @@
     <button id="refreshPayment" type="button">Atualizar situação</button>
     <button id="cancelOrder" class="danger" type="button">Cancelar pedido</button>
   </dialog>
-  <script src="/storefront.js?v=4214ed1432" defer></script>
+  <script src="/storefront.js?v=ea4fc8442c" defer></script>
 </body>
 </html>

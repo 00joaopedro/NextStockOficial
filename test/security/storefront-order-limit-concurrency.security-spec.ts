@@ -496,7 +496,8 @@ describe('RC-015 through the real StorefrontService', () => {
       prisma as unknown as PrismaService,
       {} as never,
       {
-        forTenant: () => Promise.resolve({ allowed: true, subscription: {} }),
+        forTenantAccess: () =>
+          Promise.resolve({ allowed: true, subscription: {} }),
       } as never,
       {} as never,
       outbox,

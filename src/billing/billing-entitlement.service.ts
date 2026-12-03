@@ -26,6 +26,23 @@ export class BillingEntitlementService {
     return this.evaluate(subscription, now);
   }
 
+  // Access policy is separate from the financial subscription state. Keep
+  // forTenant/evaluate unchanged for billing screens, renewal and reconciliation.
+  async forTenantAccess(
+    tenantId: string,
+    now = new Date(),
+  ): Promise<BillingEntitlement> {
+    const entitlement = await this.forTenant(tenantId, now);
+    if (process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() !== 'true') {
+      return {
+        ...entitlement,
+        allowed: true,
+        reason: 'ROLLOUT_ENFORCEMENT_DISABLED',
+      };
+    }
+    return entitlement;
+  }
+
   async forUser(user?: AuthenticatedUser, now = new Date()) {
     if (!user) return this.denied('NO_AUTHENTICATED_TENANT', null);
     if (canAccessDev(user)) {
@@ -38,7 +55,7 @@ export class BillingEntitlementService {
     }
     const tenantId = user.tenantId ?? user.primaryTenantId;
     if (!tenantId) return this.denied('NO_SUBSCRIPTION', null);
-    return this.forTenant(tenantId, now);
+    return this.forTenantAccess(tenantId, now);
   }
 
   evaluate(subscription: any | null, now = new Date()): BillingEntitlement {

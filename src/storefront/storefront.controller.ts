@@ -103,14 +103,16 @@ export class StorefrontPublicController {
   ) {}
   @Get(':slug') @RateLimit({ max: 120, windowMs: 60000 }) get(
     @Param('slug') slug: string,
+    @Req() req: Request,
   ) {
-    return this.service.getPublic(slug);
+    return this.service.getPublic(slug, req.requestId);
   }
   @Get(':slug/products') @RateLimit({ max: 120, windowMs: 60000 }) products(
     @Param('slug') slug: string,
     @Query() query: PublicProductsQueryDto,
+    @Req() req: Request,
   ) {
-    return this.service.listPublicProducts(slug, query);
+    return this.service.listPublicProducts(slug, query, req.requestId);
   }
   @Get(':slug/products/:productSlug')
   @RateLimit({ max: 120, windowMs: 60000 })

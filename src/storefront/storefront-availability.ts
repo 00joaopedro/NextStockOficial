@@ -44,14 +44,24 @@ export function storefrontAvailability(
     entitlement?.allowed &&
     (entitlement.subscription ||
       entitlement.reason === 'ROLLOUT_ENFORCEMENT_DISABLED');
+  const billingMessages: Record<string, string> = {
+    NO_SUBSCRIPTION:
+      'Esta empresa não possui uma assinatura autorizada para publicar a loja.',
+    TRIAL_EXPIRED:
+      'O período de teste desta empresa terminou. Confira a assinatura no Perfil.',
+    PAST_DUE: 'A assinatura desta empresa possui pagamento pendente.',
+    SUBSCRIPTION_EXPIRED: 'A assinatura desta empresa está vencida.',
+    SUBSCRIPTION_CANCELED:
+      'A assinatura desta empresa foi cancelada ou o período pago terminou.',
+    SUBSCRIPTION_PENDING: 'A assinatura desta empresa aguarda confirmação.',
+  };
   if (!allowed)
     return {
       available: false,
       code: entitlement?.reason || 'BILLING_UNAVAILABLE',
       message:
-        'Acesso público não autorizado pela assinatura: ' +
-        (entitlement?.reason || 'indisponível') +
-        '. Confira a assinatura no Perfil.',
+        billingMessages[entitlement?.reason || ''] ||
+        'Acesso público não autorizado para esta empresa. Confira a assinatura no Perfil.',
     };
   return {
     available: true,
