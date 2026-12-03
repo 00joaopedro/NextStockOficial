@@ -55,7 +55,9 @@
       throw new Error(error.name === 'AbortError' ? 'A conexão demorou demais. Tente novamente.' : 'Não foi possível conectar à loja. Tente novamente.');
     } finally { clearTimeout(timeout); }
     if (!response.ok) {
-      const error = new Error(Array.isArray(data.message) ? data.message.join(' ') : data.message || 'Não foi possível concluir.');
+      const detail = Array.isArray(data.message) ? data.message.join(' ') : data.message || 'Não foi possível concluir.';
+      const reference = String(data.requestId || response.headers.get('x-request-id') || '');
+      const error = new Error(detail + (/^[a-zA-Z0-9_-]{1,80}$/.test(reference) ? ' Código de atendimento: ' + reference : ''));
       error.status = response.status;
       throw error;
     }

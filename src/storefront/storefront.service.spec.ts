@@ -22,7 +22,7 @@ describe('StorefrontService security boundaries', () => {
         .fn()
         .mockResolvedValue({ tenantId: 'tenant-a', branchId: 'branch-a' }),
     };
-    const billing: any = { forTenant: jest.fn() };
+    const billing: any = { forTenantAccess: jest.fn() };
     const storage: any = {};
     const auditOutbox: any = { enqueue: jest.fn() };
     return {
@@ -71,7 +71,7 @@ describe('StorefrontService security boundaries', () => {
       deliveryEnabled: true,
       branch: { isActive: true },
     });
-    billing.forTenant.mockResolvedValue({ allowed: true, subscription: null });
+    billing.forTenantAccess.mockResolvedValue({ allowed: true, subscription: null });
     await expect(service.getPublic('loja-segura')).rejects.toBeInstanceOf(
       NotFoundException,
     );
@@ -92,7 +92,7 @@ describe('StorefrontService security boundaries', () => {
       deliveryEnabled: false,
       branch: { isActive: true },
     });
-    billing.forTenant.mockResolvedValue({
+    billing.forTenantAccess.mockResolvedValue({
       allowed: true,
       subscription: { id: 'subscription' },
     });

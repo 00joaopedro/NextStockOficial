@@ -16,6 +16,8 @@ import {
   Role,
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { BillingEntitlementService } from '../../src/billing/billing-entitlement.service';
+import { storefrontDiagnostic } from '../../src/storefront/storefront-diagnostic';
 import { ProfilePixService } from '../../src/profile/profile-pix.service';
 import { OrdersService } from '../../src/orders/orders.service';
 import { SalesService } from '../../src/sales/sales.service';
@@ -153,7 +155,7 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
       prisma as any,
       {} as any,
       {
-        forTenant: () => Promise.resolve(billingState),
+        forTenantAccess: () => Promise.resolve(billingState),
       } as any,
       storage,
       audit,
@@ -460,7 +462,7 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
     const service = new StorefrontService(
       prisma as any,
       context,
-      {} as any,
+      new BillingEntitlementService(prisma as any),
       storage,
       new AuditOutboxService(prisma as any),
     );
@@ -512,7 +514,7 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
     const service = new StorefrontService(
       prisma as any,
       new TenantContextService(prisma as any, {} as any),
-      {} as any,
+      new BillingEntitlementService(prisma as any),
       storage,
       new AuditOutboxService(prisma as any),
     );
@@ -726,6 +728,55 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
       subscription: null,
     };
     expect((await app.inject({ method: 'GET', url })).statusCode).toBe(404);
+  });
+  it('resolve loja e catálogo reais com assinatura vencida no rollout, preservando o bloqueio com enforcement', async () => {
+    const previous = process.env.BILLING_ENFORCEMENT_ENABLED;
+    try {
+      await prisma!.subscription.create({
+        data: { tenantId: fixture.tenant.id, status: 'expired' },
+      });
+      const service = new StorefrontService(
+        prisma as any,
+        {} as any,
+        new BillingEntitlementService(prisma as any),
+        storage,
+        {} as any,
+      );
+      process.env.BILLING_ENFORCEMENT_ENABLED = 'false';
+      const catalog = await service.listPublicProducts(
+        fixture.store.publicSlug,
+        { page: 1 },
+      );
+      expect(catalog.products).toHaveLength(1);
+      expect(catalog.products[0].priceCents).toBe(1132);
+      const report = await prisma!.$transaction(async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        return storefrontDiagnostic(tx, fixture.store.publicSlug);
+      });
+      expect(report).toMatchObject({
+        found: true,
+        productCount: 1,
+        publicProductCount: 1,
+        catalogComplete: true,
+        financialReason: 'SUBSCRIPTION_EXPIRED',
+        availability: { available: true },
+      });
+      process.env.BILLING_ENFORCEMENT_ENABLED = 'true';
+      await expect(service.getPublic(fixture.store.publicSlug)).rejects.toThrow(
+        'Loja nao encontrada.',
+      );
+      expect(
+        (
+          await prisma!.subscription.findFirstOrThrow({
+            where: { tenantId: fixture.tenant.id },
+          })
+        ).status,
+      ).toBe('expired');
+    } finally {
+      if (previous === undefined)
+        delete process.env.BILLING_ENFORCEMENT_ENABLED;
+      else process.env.BILLING_ENFORCEMENT_ENABLED = previous;
+    }
   });
   it('pagina em 12 produtos sem repetição e aplica busca ao total', async () => {
     for (let i = 0; i < 13; i++)

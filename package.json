@@ -67,6 +67,7 @@
     "ci:verify-supertokens-artifacts": "node scripts/ci/verify-supertokens-artifacts.mjs",
     "backup:verify": "ts-node scripts/backup/verify-backup.ts",
     "postinstall": "prisma generate",
+    "storefront:diagnostic": "node dist/scripts/maintenance/storefront-diagnostic.js",
     "storefront:cleanup": "ts-node scripts/maintenance/storefront-cleanup.ts",
     "billing:payment:diagnostic": "node scripts/billing/payment-investigation.js",
     "test:billing-diagnostic": "node --test test/billing/payment-investigation.test.js",
