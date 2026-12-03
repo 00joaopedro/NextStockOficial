@@ -358,6 +358,11 @@
     const label = document.createElement('p');
     label.textContent = `${formatPayment(order.paymentMethod)} · ${paymentLabel(order.paymentStatus)}`;
     summary.append(label);
+    if (order.deliveryAddress) {
+      const address = document.createElement('p'); const a = order.deliveryAddress;
+      address.textContent = `Endereço: ${a.street || ''}, ${a.number || ''} — ${a.neighborhood || ''}, ${a.city || ''}/${a.state || ''}, CEP ${a.postalCode || ''}${a.complement ? ' — ' + a.complement : ''}`;
+      summary.append(address);
+    }
     if (order.paymentReceipt) {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'btn info'; button.textContent = 'Consultar comprovante';
       const target = document.createElement('span');

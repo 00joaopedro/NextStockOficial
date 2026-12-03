@@ -20,6 +20,7 @@ import {
   StorefrontStatus,
   SystemMode,
 } from '@prisma/client';
+import { storefrontAvailability } from './storefront-availability';
 import { buildPixPayload } from './pix-payload';
 import { createHash, createHmac, randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -67,21 +68,19 @@ export class StorefrontService {
     const storefront = await this.prisma.storefront.findUnique({
       where: { branchId: context.branchId! },
     });
-    const publicAvailability = {
-      available: false,
-      message: 'Configure e publique a loja para disponibilizar o link.',
-    };
-    if (storefront?.status === StorefrontStatus.active) {
-      const entitlement = await this.billing.forTenant(context.tenantId);
-      publicAvailability.available =
-        entitlement.allowed &&
-        !!entitlement.subscription &&
-        process.env.STOREFRONT_PUBLIC_READ_ENABLED !== 'false' &&
-        context.mode !== SystemMode.visualizacao;
-      publicAvailability.message = publicAvailability.available
-        ? 'Loja disponível para clientes.'
-        : 'Link indisponível: confira a assinatura, o modo de visualização e a liberação da loja pública.';
-    }
+    const entitlement = storefront
+      ? await this.billing.forTenant(context.tenantId)
+      : null;
+    const publicAvailability = storefrontAvailability(
+      storefront
+        ? {
+            ...storefront,
+            branch: { isActive: true },
+            tenant: { mode: context.mode },
+          }
+        : null,
+      entitlement,
+    );
     const aliases =
       storefront && storefront.status !== StorefrontStatus.archived
         ? await this.prisma.storefrontSlugRedirect.findMany({
@@ -358,28 +357,33 @@ export class StorefrontService {
 
   async listPublicProducts(slug: string, query: PublicProductsQueryDto) {
     const storefront = await this.resolvePublic(slug);
-    const limit = query.limit ?? 20;
+    const limit = query.page ? 12 : (query.limit ?? 12);
+    const requestedPage = query.page ?? 1;
     const cursor = decodeCursor(query.cursor);
-    const listings = await this.prisma.storefrontProduct.findMany({
-      where: {
-        storefrontId: storefront.id,
+    const where: Prisma.StorefrontProductWhereInput = {
+      storefrontId: storefront.id,
 
-        product: {
-          tenantId: storefront.tenantId,
-          branchId: storefront.branchId,
-          ...(query.q
-            ? { name: { contains: query.q.trim(), mode: 'insensitive' } }
-            : {}),
-          ...(query.category
-            ? {
-                category: {
-                  equals: query.category.trim(),
-                  mode: 'insensitive',
-                },
-              }
-            : {}),
-        },
+      product: {
+        tenantId: storefront.tenantId,
+        branchId: storefront.branchId,
+        ...(query.q
+          ? { name: { contains: query.q.trim(), mode: 'insensitive' } }
+          : {}),
+        ...(query.category
+          ? {
+              category: {
+                equals: query.category.trim(),
+                mode: 'insensitive',
+              },
+            }
+          : {}),
       },
+    };
+    const total = query.page
+      ? await this.prisma.storefrontProduct.count({ where })
+      : undefined;
+    const listings = await this.prisma.storefrontProduct.findMany({
+      where,
       select: {
         id: true,
         publicSlug: true,
@@ -411,11 +415,19 @@ export class StorefrontService {
         },
       },
       orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      ...(query.page
+        ? { skip: (requestedPage - 1) * 12 }
+        : cursor
+          ? { cursor: { id: cursor }, skip: 1 }
+          : {}),
       take: limit + 1,
     });
     const page = listings.slice(0, limit);
     return {
+      page: requestedPage,
+      pageSize: limit,
+      total,
+      totalPages: total === undefined ? undefined : Math.ceil(total / limit),
       store: this.publicStore(storefront),
       products: await Promise.all(page.map((item) => this.publicProduct(item))),
       nextCursor:
@@ -560,7 +572,6 @@ export class StorefrontService {
                 customerPhone: phone,
                 source: OrderSource.storefront_guest,
                 status: { in: ACTIVE_ORDER_STATUSES },
-                createdAt: { gte: windowStart, lte: operationTime },
                 deletedAt: null,
               },
             });
@@ -719,10 +730,9 @@ export class StorefrontService {
                 discountCents: 0,
                 notes: clean(dto.notes),
                 fulfillmentType: dto.fulfillmentType,
-                deliveryAddress:
-                  dto.fulfillmentType === FulfillmentType.delivery
-                    ? (dto.deliveryAddress as unknown as Prisma.InputJsonValue)
-                    : Prisma.JsonNull,
+                deliveryAddress: dto.deliveryAddress
+                  ? (dto.deliveryAddress as unknown as Prisma.InputJsonValue)
+                  : Prisma.JsonNull,
                 reservationExpiresAt: new Date(
                   operationTime.getTime() + 30 * 86400000,
                 ),
@@ -1000,18 +1010,12 @@ export class StorefrontService {
       if (redirect && (!redirect.expiresAt || redirect.expiresAt > new Date()))
         storefront = redirect.storefront;
     }
-    if (
-      !storefront ||
-      storefront.status !== StorefrontStatus.active ||
-      !storefront.branch.isActive ||
-      storefront.tenant?.mode === SystemMode.visualizacao
-    )
+    const entitlement = storefront
+      ? await this.billing.forTenant(storefront.tenantId)
+      : null;
+    if (!storefrontAvailability(storefront, entitlement).available)
       throw new NotFoundException(PUBLIC_NOT_FOUND);
-    const entitlement = await this.billing.forTenant(storefront.tenantId);
-    // A public storefront is a paid/trial entitlement even while the legacy
-    // administrative billing rollout is permissive.
-    if (!entitlement.allowed || !entitlement.subscription)
-      throw new NotFoundException(PUBLIC_NOT_FOUND);
+    if (!storefront) throw new NotFoundException(PUBLIC_NOT_FOUND);
     if (requireOrdering && !storefront.orderingEnabled)
       throw new ServiceUnavailableException('Pedidos online estao pausados.');
     return storefront;

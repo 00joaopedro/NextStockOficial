@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>Produtos — NextStock</title>
-  <link rel="stylesheet" href="/storefront.css?v=cbc0eb0076">
+  <link rel="stylesheet" href="/storefront.css?v=332d9b764b">
   <link rel="stylesheet" href="/Css/mobile-portrait.css">
 </head>
 <body>
@@ -14,6 +14,7 @@
     <p id="storeDescription"></p>
     <nav aria-label="Compras">
       <button id="cartButton" type="button">Carrinho (<span id="cartCount" aria-live="polite">0</span>)</button>
+      <button id="identifyCustomer" type="button">Dados do cliente</button>
       <button id="ordersButton" type="button">Meus pedidos</button>
     </nav>
   </header>
@@ -25,7 +26,7 @@
     <p id="message" role="status" aria-live="polite"></p>
     <button id="retryStore" type="button" hidden>Tentar novamente</button>
     <section id="products" class="grid" aria-label="Produtos"></section>
-    <button id="moreButton" type="button" hidden>Carregar mais</button>
+    <nav aria-label="Páginas de produtos" id="catalogPagination" hidden><button id="previousPage" type="button">Anterior</button><span id="pageInfo" aria-live="polite"></span><button id="nextPage" type="button">Próxima</button></nav>
     <section id="ordersPanel" class="panel" hidden>
       <h2>Meus pedidos</h2>
       <p>Você pode acompanhar os pedidos feitos neste dispositivo. Cada pedido tem seu próprio pagamento.</p>
@@ -49,13 +50,13 @@
     <form method="dialog"><button class="close" aria-label="Fechar carrinho">×</button></form>
     <h2 id="cartTitle">Seu carrinho</h2>
     <div id="cartItems"></div>
-    <p id="cartTotal"></p>
+    <p id="cartTotal"></p><p id="activeOrderCount" role="status"></p>
     <form id="checkoutForm">
       <label>Nome<input name="customerName" maxlength="120" required></label>
       <label>Telefone<input name="customerPhone" inputmode="tel" maxlength="24" required></label>
-      <label>E-mail (opcional)<input name="customerEmail" type="email" maxlength="160"></label>
+      <label>E-mail<input name="customerEmail" type="email" maxlength="160" required></label>
       <label>Atendimento<select name="fulfillmentType" id="fulfillment"><option value="pickup">Retirada</option><option value="delivery">Entrega</option></select></label>
-      <fieldset id="address" hidden>
+      <fieldset id="address">
         <legend>Endereço</legend>
         <label>CEP<input name="postalCode" maxlength="12"></label>
         <label>Rua<input name="street" maxlength="120"></label>
@@ -68,6 +69,7 @@
       <label>Pagamento<select id="paymentMethod" name="paymentMethod"><option value="cash">Dinheiro</option><option value="pix">Pix</option></select></label>
       <label>Observação (opcional)<textarea name="notes" maxlength="500"></textarea></label>
       <p id="checkoutMessage" role="status" aria-live="polite"></p>
+      <button id="confirmCustomer" type="button">Confirmar dados do cliente</button>
       <button id="checkoutButton" type="submit">Confirmar pedido</button>
       <button id="resumeCheckout" type="button" hidden>Retomar confirmação do pedido</button>
     </form>
@@ -96,6 +98,6 @@
     <button id="refreshPayment" type="button">Atualizar situação</button>
     <button id="cancelOrder" class="danger" type="button">Cancelar pedido</button>
   </dialog>
-  <script src="/storefront.js?v=26b5fe4d84" defer></script>
+  <script src="/storefront.js?v=4214ed1432" defer></script>
 </body>
 </html>

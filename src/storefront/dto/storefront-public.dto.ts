@@ -5,10 +5,12 @@ import {
   IsArray,
   IsEmail,
   IsEnum,
+  IsDefined,
   IsInt,
   IsNumber,
   IsOptional,
   IsString,
+  MinLength,
   Matches,
   Max,
   MaxLength,
@@ -20,6 +22,12 @@ import { FulfillmentType, OrderPaymentMethod } from '@prisma/client';
 import { IsStorefrontPhone } from '../storefront-phone.validator';
 
 export class PublicProductsQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000000)
+  page?: number;
   @IsOptional() @IsString() @MaxLength(80) q?: string;
   @IsOptional() @IsString() @MaxLength(80) category?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(40) limit?: number;
@@ -36,13 +44,13 @@ class GuestOrderItemDto {
   @Max(9999)
   quantity!: number;
 }
-class DeliveryAddressDto {
-  @IsString() @MaxLength(12) postalCode!: string;
-  @IsString() @MaxLength(120) street!: string;
-  @IsString() @MaxLength(20) number!: string;
+export class DeliveryAddressDto {
+  @IsString() @MinLength(1) @MaxLength(12) postalCode!: string;
+  @IsString() @MinLength(1) @MaxLength(120) street!: string;
+  @IsString() @MinLength(1) @MaxLength(20) number!: string;
   @IsOptional() @IsString() @MaxLength(80) complement?: string;
-  @IsString() @MaxLength(80) neighborhood!: string;
-  @IsString() @MaxLength(80) city!: string;
+  @IsString() @MinLength(1) @MaxLength(80) neighborhood!: string;
+  @IsString() @MinLength(1) @MaxLength(80) city!: string;
   @IsString() @Matches(/^[A-Za-z]{2}$/) state!: string;
 }
 export class CreateGuestOrderDto {
@@ -50,14 +58,16 @@ export class CreateGuestOrderDto {
   @IsEnum({ cash: OrderPaymentMethod.cash, pix: OrderPaymentMethod.pix })
   paymentMethod?: 'cash' | 'pix';
 
-  @IsString() @MaxLength(120) customerName!: string;
+  @IsString() @MinLength(1) @MaxLength(120) customerName!: string;
   @IsString() @IsStorefrontPhone() customerPhone!: string;
   @IsOptional() @IsEmail() @MaxLength(160) customerEmail?: string;
   @IsEnum(FulfillmentType) fulfillmentType!: FulfillmentType;
   @ValidateIf(
     (value: CreateGuestOrderDto) =>
-      value.fulfillmentType === FulfillmentType.delivery,
+      value.fulfillmentType === FulfillmentType.delivery ||
+      value.deliveryAddress !== undefined,
   )
+  @IsDefined()
   @ValidateNested()
   @Type(() => DeliveryAddressDto)
   deliveryAddress?: DeliveryAddressDto;

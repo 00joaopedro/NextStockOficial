@@ -11,7 +11,11 @@
   let tokens = read(tokenKey, []).filter(item => item.token && item.reference);
   let attempt = read(attemptKey, null);
   let store = null;
-  let nextCursor = null;
+  let currentPage = 1;
+  let totalPages = 0;
+  let catalogRequest = 0;
+  let customerReady = false;
+  let knownActiveOrders = 0;
   let quantityProduct = null;
   let currentPayment = null;
   let busy = false;
@@ -67,22 +71,28 @@
     renderCart();
   }
   async function load(reset = true) {
+    if (reset) currentPage = 1;
+    const requestId = ++catalogRequest;
     setMessage('Carregando produtos…');
     try {
-      const query = new URLSearchParams({ limit: '20' });
+      const query = new URLSearchParams({ page: String(currentPage) });
       if ($('search').value.trim()) query.set('q', $('search').value.trim());
-      if (!reset && nextCursor) query.set('cursor', nextCursor);
       const data = await api('/products?' + query);
+      if (requestId !== catalogRequest) return;
+      if (data.totalPages && currentPage > data.totalPages) { currentPage = data.totalPages; return load(false); }
       store = data.store;
       $('retryStore').hidden = true;
       $('storeName').textContent = store.name;
       $('storeName').style.color = /^#[0-9a-f]{6}$/i.test(store.titleColor || '') ? store.titleColor : '#000000';
       $('storeDescription').textContent = store.description || '';
       document.title = store.name + ' — Produtos';
-      if (reset) $('products').replaceChildren();
+      $('products').replaceChildren();
       data.products.forEach(renderProduct);
-      nextCursor = data.nextCursor;
-      $('moreButton').hidden = !nextCursor;
+      totalPages = data.totalPages || 0;
+      $('catalogPagination').hidden = totalPages <= 1;
+      $('pageInfo').textContent = `Página ${currentPage} de ${Math.max(1, totalPages)}`;
+      $('previousPage').disabled = currentPage <= 1;
+      $('nextPage').disabled = currentPage >= totalPages;
       const allowed = store.fulfillmentOptions;
       for (const option of $('fulfillment').options) option.disabled = !allowed.includes(option.value);
       if (!allowed.includes($('fulfillment').value)) $('fulfillment').value = allowed[0] || '';
@@ -91,7 +101,7 @@
       updateAddress();
       renderCart();
       setMessage(data.products.length ? '' : 'Nenhum produto publicado.');
-    } catch (error) { $('storeName').textContent = store?.name || 'Loja indisponível'; setMessage(error.message, true); $('retryStore').hidden = false; }
+    } catch (error) { if (requestId !== catalogRequest) return; $('storeName').textContent = store?.name || 'Loja indisponível'; setMessage(error.message, true); $('retryStore').hidden = false; }
   }
   function renderProduct(product) {
     const card = text('article', '', 'product');
@@ -108,6 +118,7 @@
     add.type = 'button';
     add.disabled = !product.available;
     add.addEventListener('click', () => {
+      if (!customerReady) { $('cartDialog').showModal(); setMessage('Confirme os dados do cliente antes de adicionar produtos.', false, 'checkoutMessage'); return; }
       if (attempt) { setMessage('Retome a confirmação do pedido antes de alterar o carrinho.', true); return; }
       const max = (product.maximumOrderQuantity ?? 9999) - (cart[product.slug]?.quantity || 0);
       if (max < product.minimumOrderQuantity) { setMessage('O limite deste produto já está no carrinho.', true); return; }
@@ -149,8 +160,9 @@
       $('cartItems').append(row);
     }
     $('cartCount').textContent = String(count);
+    $('activeOrderCount').textContent = `Pedidos ativos acompanhados neste dispositivo: ${knownActiveOrders}/3. O limite por telefone é confirmado pela loja.`;
     $('cartTotal').textContent = 'Total estimado: ' + money(total);
-    $('checkoutButton').disabled = busy || !!attempt || !count || !store?.orderingEnabled;
+    $('checkoutButton').disabled = busy || !!attempt || !customerReady || knownActiveOrders >= 3 || !count || !store?.orderingEnabled;
     $('resumeCheckout').hidden = !attempt;
     $('resumeCheckout').disabled = busy;
     for (const control of $('checkoutForm').elements) {
@@ -158,7 +170,7 @@
     }
   }
   function updateAddress() {
-    $('address').hidden = $('fulfillment').value !== 'delivery';
+    $('address').hidden = false;
     for (const input of $('address').querySelectorAll('input')) input.required = !$('address').hidden && input.name !== 'complement';
   }
   function checkoutPayload() {
@@ -174,7 +186,7 @@
     const notes = String(form.get('notes') || '').trim();
     if (email) payload.customerEmail = email;
     if (notes) payload.notes = notes;
-    if (payload.fulfillmentType === 'delivery') {
+    {
       payload.deliveryAddress = {};
       for (const field of ['postalCode', 'street', 'number', 'complement', 'neighborhood', 'city', 'state']) {
         const value = String(form.get(field) || '').trim();
@@ -197,7 +209,7 @@
       const data = await api('/orders', {
         method: 'POST', headers: { 'Idempotency-Key': attempt.id }, body: JSON.stringify(attempt.payload),
       });
-      const entry = { token: data.order.trackingToken, reference: data.order.reference, createdAt: Date.now() };
+      const entry = { token: data.order.trackingToken, reference: data.order.reference, phone: String(attempt.payload.customerPhone).replace(/\D/g, ''), createdAt: Date.now() };
       tokens = [entry, ...tokens.filter(item => item.reference !== entry.reference)].slice(0, 30);
       persist(tokenKey, tokens);
       persist(cartKey, {});
@@ -233,6 +245,8 @@
     if (!tokens.length) { $('orders').append(text('p', 'Nenhum pedido salvo neste dispositivo.')); return; }
     const entries = [...tokens].slice(0, 30);
     const results = await Promise.allSettled(entries.map(entry => orderApi(entry, '/payment')));
+    knownActiveOrders = results.filter((r, i) => entries[i].phone === $('checkoutForm').elements.customerPhone.value.replace(/\D/g, '') && r.status === 'fulfilled' && ['pending', 'preparing', 'paid'].includes(r.value.status) && !(r.value.status !== 'paid' && r.value.expiresAt && new Date(r.value.expiresAt).getTime() <= Date.now())).length;
+    renderCart();
     results.forEach((result, index) => {
       const entry = entries[index];
       const card = text('article', '', 'order');
@@ -338,6 +352,9 @@
     if (currentPayment) showPayment(currentPayment).catch(error => setMessage(error.message, true, 'paymentStatus'));
   });
   $('receiptForm').addEventListener('submit', uploadReceipt);
+  $('identifyCustomer').addEventListener('click', () => $('cartDialog').showModal());
+  $('confirmCustomer').addEventListener('click', async () => { if ($('checkoutForm').reportValidity()) { await loadOrders(); customerReady = true; $('cartDialog').close(); renderCart(); setMessage('Dados confirmados. Escolha seus produtos.'); } });
+  for (const input of $('checkoutForm').querySelectorAll('input, select, textarea')) input.addEventListener('input', () => { customerReady = false; knownActiveOrders = 0; renderCart(); });
   $('checkoutForm').addEventListener('submit', checkout);
   $('resumeCheckout').addEventListener('click', () => checkout());
   $('cartButton').addEventListener('click', () => { $('cartDialog').showModal(); renderCart(); });
@@ -345,7 +362,8 @@
   $('loadOrders').addEventListener('click', () => loadOrders().catch(error => setMessage(error.message, true)));
   $('retryStore').addEventListener('click', () => load(true));
   $('searchButton').addEventListener('click', () => load(true));
-  $('moreButton').addEventListener('click', () => load(false));
+  $('previousPage').addEventListener('click', () => { if (currentPage > 1) { currentPage--; load(false); } });
+  $('nextPage').addEventListener('click', () => { if (currentPage < totalPages) { currentPage++; load(false); } });
   $('fulfillment').addEventListener('change', updateAddress);
   $('paymentDialog').addEventListener('close', () => { currentPayment = null; paymentRequest++; });
   for (const dialog of document.querySelectorAll('dialog')) {

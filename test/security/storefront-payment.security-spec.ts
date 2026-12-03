@@ -50,6 +50,7 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
   let app: NestFastifyApplication;
   let fixture: any;
   let storage: any;
+  let billingState: any;
   let admin: any;
   let orders: OrdersService;
   let sales: SalesService;
@@ -142,16 +143,17 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
         .fn()
         .mockResolvedValue('https://private.example/signed'),
     };
+    billingState = {
+      allowed: true,
+      reason: 'TRIAL_ACTIVE',
+      subscription: { id: 'trial' },
+    };
     const audit = new AuditOutboxService(prisma as any);
     const storefront = new StorefrontService(
       prisma as any,
       {} as any,
       {
-        forTenant: () =>
-          Promise.resolve({
-            allowed: true,
-            subscription: { id: 'trial' },
-          }),
+        forTenant: () => Promise.resolve(billingState),
       } as any,
       storage,
       audit,
@@ -706,5 +708,81 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
     expect((await payment(first)).json().pix.copyPaste).toContain(
       'original@example.test',
     );
+  });
+  it('libera a loja no rollout autorizado sem assinatura e bloqueia assinatura negada', async () => {
+    billingState = {
+      allowed: true,
+      reason: 'ROLLOUT_ENFORCEMENT_DISABLED',
+      subscription: null,
+    };
+    const url =
+      '/api/public/storefronts/' +
+      fixture.store.publicSlug +
+      '/products?page=1';
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
+    billingState = {
+      allowed: false,
+      reason: 'TRIAL_EXPIRED',
+      subscription: null,
+    };
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(404);
+  });
+  it('pagina em 12 produtos sem repetição e aplica busca ao total', async () => {
+    for (let i = 0; i < 13; i++)
+      await createProduct(prisma!, {
+        tenant: fixture.tenant,
+        branch: fixture.branch,
+      });
+    const base =
+      '/api/public/storefronts/' + fixture.store.publicSlug + '/products';
+    const first = (
+      await app.inject({ method: 'GET', url: base + '?page=1' })
+    ).json();
+    const second = (
+      await app.inject({ method: 'GET', url: base + '?page=2' })
+    ).json();
+    expect(first).toMatchObject({
+      page: 1,
+      pageSize: 12,
+      total: 14,
+      totalPages: 2,
+    });
+    expect(first.products).toHaveLength(12);
+    expect(second.products).toHaveLength(2);
+    expect(
+      new Set([...first.products, ...second.products].map((p) => p.slug)).size,
+    ).toBe(14);
+  });
+  it('persiste endereço de retirada e apresenta nos detalhes administrativos', async () => {
+    const address = {
+      postalCode: '68500-000',
+      state: 'PA',
+      city: 'Maraba',
+      neighborhood: 'Centro',
+      street: 'Rua A',
+      number: '10',
+      complement: '',
+    };
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/public/storefronts/' + fixture.store.publicSlug + '/orders',
+      headers: { 'idempotency-key': randomUUID() },
+      payload: {
+        customerName: 'Cliente',
+        customerEmail: 'cliente@example.test',
+        customerPhone: '11999990000',
+        fulfillmentType: 'pickup',
+        deliveryAddress: address,
+        items: [{ productSlug: 'abacaxi', quantity: 1 }],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const saved = await prisma!.order.findFirstOrThrow({
+      where: { publicReference: res.json().order.reference },
+    });
+    expect(saved.deliveryAddress).toEqual(address);
+    expect(
+      (await orders.findOne(admin, saved.id)).order.deliveryAddress,
+    ).toEqual(address);
   });
 });
