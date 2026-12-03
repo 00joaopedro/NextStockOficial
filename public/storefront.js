@@ -15,6 +15,7 @@
   let totalPages = 0;
   let catalogRequest = 0;
   let customerReady = false;
+  let orderIntentShown = false;
   let knownActiveOrders = 0;
   let quantityProduct = null;
   let currentPayment = null;
@@ -103,6 +104,10 @@
       updateAddress();
       renderCart();
       setMessage(data.products.length ? '' : 'Nenhum produto publicado.');
+      if (!orderIntentShown && store.orderingEnabled && !document.querySelector('dialog[open]')) {
+        orderIntentShown = true;
+        $('orderIntentDialog').showModal();
+      }
     } catch (error) { if (requestId !== catalogRequest) return; $('storeName').textContent = store?.name || 'Loja indisponível'; setMessage(error.message, true); $('retryStore').hidden = false; }
   }
   function renderProduct(product) {
@@ -120,7 +125,7 @@
     add.type = 'button';
     add.disabled = !product.available;
     add.addEventListener('click', () => {
-      if (!customerReady) { $('cartDialog').showModal(); setMessage('Confirme os dados do cliente antes de adicionar produtos.', false, 'checkoutMessage'); return; }
+      if (!customerReady) { openCustomerDetails(); setMessage('Confirme os dados do cliente antes de adicionar produtos.', false, 'checkoutMessage'); return; }
       if (attempt) { setMessage('Retome a confirmação do pedido antes de alterar o carrinho.', true); return; }
       const max = (product.maximumOrderQuantity ?? 9999) - (cart[product.slug]?.quantity || 0);
       if (max < product.minimumOrderQuantity) { setMessage('O limite deste produto já está no carrinho.', true); return; }
@@ -135,6 +140,21 @@
     });
     card.append(add);
     $('products').append(card);
+  }
+  function openCustomerDetails() {
+    orderIntentShown = true;
+    $('cartDialog').classList.add('customer-entry');
+    $('cartTitle').textContent = 'Dados do cliente';
+    renderCart();
+    if (!$('cartDialog').open) $('cartDialog').showModal();
+    $('checkoutForm').elements.customerEmail.focus();
+  }
+  function openCart() {
+    orderIntentShown = true;
+    $('cartDialog').classList.remove('customer-entry');
+    $('cartTitle').textContent = 'Seu carrinho';
+    renderCart();
+    if (!$('cartDialog').open) $('cartDialog').showModal();
   }
   function renderCart() {
     $('cartItems').replaceChildren();
@@ -197,8 +217,18 @@
     }
     return payload;
   }
+  async function confirmCustomerDetails() {
+    if (busy || !$('checkoutForm').reportValidity()) return;
+    await loadOrders();
+    customerReady = true;
+    $('cartDialog').close();
+    renderCart();
+    setMessage('Dados confirmados. Escolha seus produtos.');
+  }
   async function checkout(event) {
     event?.preventDefault();
+    // Enter in the identification form confirms data; it never places an order.
+    if ($('cartDialog').classList.contains('customer-entry')) return confirmCustomerDetails();
     if (busy || (!attempt && !Object.keys(cart).length)) return;
     try {
       if (!attempt) {
@@ -354,12 +384,15 @@
     if (currentPayment) showPayment(currentPayment).catch(error => setMessage(error.message, true, 'paymentStatus'));
   });
   $('receiptForm').addEventListener('submit', uploadReceipt);
-  $('identifyCustomer').addEventListener('click', () => $('cartDialog').showModal());
-  $('confirmCustomer').addEventListener('click', async () => { if ($('checkoutForm').reportValidity()) { await loadOrders(); customerReady = true; $('cartDialog').close(); renderCart(); setMessage('Dados confirmados. Escolha seus produtos.'); } });
-  for (const input of $('checkoutForm').querySelectorAll('input, select, textarea')) input.addEventListener('input', () => { customerReady = false; knownActiveOrders = 0; renderCart(); });
+  $('startOrder').addEventListener('click', () => { $('orderIntentDialog').close(); openCustomerDetails(); });
+  $('browseProducts').addEventListener('click', () => $('orderIntentDialog').close());
+  $('identifyCustomer').addEventListener('click', openCustomerDetails);
+  $('closeCustomer').addEventListener('click', () => $('cartDialog').close());
+  $('confirmCustomer').addEventListener('click', confirmCustomerDetails);
+  for (const input of $('customerDetails').querySelectorAll('input')) input.addEventListener('input', () => { customerReady = false; knownActiveOrders = 0; renderCart(); });
   $('checkoutForm').addEventListener('submit', checkout);
   $('resumeCheckout').addEventListener('click', () => checkout());
-  $('cartButton').addEventListener('click', () => { $('cartDialog').showModal(); renderCart(); });
+  $('cartButton').addEventListener('click', openCart);
   $('ordersButton').addEventListener('click', () => { loadOrders().catch(error => setMessage(error.message, true)); $('ordersPanel').scrollIntoView({ behavior: 'smooth' }); });
   $('loadOrders').addEventListener('click', () => loadOrders().catch(error => setMessage(error.message, true)));
   $('retryStore').addEventListener('click', () => load(true));

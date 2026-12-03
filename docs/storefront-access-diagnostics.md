@@ -90,3 +90,29 @@ O PR corrige uma divergência reproduzida e adiciona diagnóstico verificável.
 Não afirma que essa é a condição real da Maximus 4: a leitura de configuração
 pela conexão Railway ocultava valores e logs não estavam habilitados. O aceite
 em produção exige observar o relatório/Perfil e a resposta pública após deploy.
+
+## Entrada do cliente em todas as lojas públicas
+
+Todas as rotas /loja/:slug usam o mesmo HTML/JS. Após carregar uma loja
+que aceite pedidos, a página pergunta “Deseja fazer um pedido?” uma vez por
+abertura da página. Sim abre diretamente os dados do cliente; Não, Escape ou
+fechar a pergunta deixam o catálogo livre. Busca e paginação não repetem a
+pergunta. Uma falha de carregamento apresenta erro/repetição, sem pedir dados;
+se a tentativa seguinte funcionar, apresenta a pergunta normalmente.
+
+O formulário inicial mostra email, nome, celular e endereço, com complemento
+opcional, revisão, confirmação e Fechar. Não mostra carrinho vazio nem
+pagamento nesse momento. Os dados usam os mesmos campos do checkout, sem
+cópias divergentes e sem gravar um novo cadastro. Confirmá-los não cria pedido;
+o carrinho continua exigindo uma confirmação própria. Enter no formulário de
+dados também não envia pedido. O cliente pode fechar e navegar; se resolver
+adicionar depois, o formulário reaparece. Dados do cliente continua disponível
+para edição. Alterar pagamento ou observação não invalida os dados pessoais
+já confirmados. A validação e o limite de pedidos no servidor permanecem iguais.
+
+QA em Chromium mobile (390px) e desktop (1200px), com API local simulada:
+loja existente, nova e indisponível recuperada; Sim/Não/Escape/Fechar; validação
+de campos obrigatórios; confirmação sem POST de pedido; submissão no formulário
+de dados sem criar pedido; compra explícita preservando email/endereço;
+paginação 12 itens e grade 3 colunas; ausência de nova pergunta na busca/paginação.
+Nenhum pedido de produção foi criado nesses testes.
