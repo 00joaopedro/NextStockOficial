@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  const { uniqueOrderEntries, createRefreshQueue } = window.NextStockStorefrontUI;
   const slug = decodeURIComponent(location.pathname.split('/').filter(Boolean).at(-1) || '');
   const scope = `nextstock:storefront:${slug}`;
   const cartKey = scope + ':cart:v1';
@@ -8,7 +9,7 @@
   const $ = id => document.getElementById(id);
   const money = cents => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
   let cart = read(cartKey, {});
-  let tokens = read(tokenKey, []).filter(item => item.token && item.reference);
+  let tokens = uniqueOrderEntries(read(tokenKey, []));
   let attempt = read(attemptKey, null);
   let store = null;
   let currentPage = 1;
@@ -23,6 +24,9 @@
   let busy = false;
   let uploadBusy = false;
   let paymentRequest = 0;
+  let selectedReceipt = null;
+  let receiptOwner = null;
+  let receiptPreviewUrl = null;
 
   function read(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback; }
@@ -302,30 +306,84 @@
     if (data.expiresAt && new Date(data.expiresAt).getTime() <= Date.now()) return 'Expirado';
     return 'Não pago — aguardando confirmação da loja';
   }
-  async function loadOrders() {
+  const refreshOrders = createRefreshQueue(async isCurrent => {
+        const entries = uniqueOrderEntries(tokens);
+        const results = await Promise.allSettled(entries.map(entry => orderApi(entry, '/payment')));
+        // A newer refresh may include a newly created order. Only draw the
+        // final snapshot; all callers share this one in-flight operation.
+        if (!isCurrent()) return;
+        tokens = uniqueOrderEntries(tokens);
+        try { persist(tokenKey, tokens); } catch { /* Display still works when local storage is unavailable. */ }
+        const phone = $('checkoutForm').elements.customerPhone.value.replace(/\D/g, '');
+        knownActiveOrders = results.filter((r, i) => entries[i].phone === phone && r.status === 'fulfilled' && ['pending', 'preparing', 'paid'].includes(r.value.status) && !(r.value.status !== 'paid' && r.value.expiresAt && new Date(r.value.expiresAt).getTime() <= Date.now())).length;
+        renderCart();
+        const fragment = document.createDocumentFragment();
+        if (!entries.length) fragment.append(text('p', 'Nenhum pedido salvo neste dispositivo.'));
+        results.forEach((result, index) => {
+          const entry = entries[index];
+          const card = text('article', '', 'order');
+          card.append(text('strong', entry.reference));
+          if (result.status === 'fulfilled') {
+            card.append(text('p', `${statusLabel(result.value)} · ${money(result.value.totalCents)}`));
+            const view = text('button', result.value.method === 'pix' ? 'Ver pedido e Pix' : 'Ver pedido');
+            view.type = 'button';
+            view.addEventListener('click', () => showPayment(entry).catch(error => setMessage(error.message, true)));
+            card.append(view);
+          } else card.append(text('p', 'Pedido temporariamente indisponível. Tente atualizar.'));
+          fragment.append(card);
+        });
+        $('orders').replaceChildren(fragment);
+  }, loading => {
+    $('loadOrders').disabled = loading;
+    $('ordersButton').disabled = loading;
+    $('loadOrders').textContent = loading ? 'Atualizando…' : 'Atualizar pedidos';
+    if (loading) $('orders').setAttribute('aria-busy', 'true');
+    else $('orders').removeAttribute('aria-busy');
+  });
+  function loadOrders() {
     $('ordersPanel').hidden = false;
-    $('orders').replaceChildren();
-    if (!tokens.length) { $('orders').append(text('p', 'Nenhum pedido salvo neste dispositivo.')); return; }
-    const entries = [...tokens].slice(0, 30);
-    const results = await Promise.allSettled(entries.map(entry => orderApi(entry, '/payment')));
-    knownActiveOrders = results.filter((r, i) => entries[i].phone === $('checkoutForm').elements.customerPhone.value.replace(/\D/g, '') && r.status === 'fulfilled' && ['pending', 'preparing', 'paid'].includes(r.value.status) && !(r.value.status !== 'paid' && r.value.expiresAt && new Date(r.value.expiresAt).getTime() <= Date.now())).length;
-    renderCart();
-    results.forEach((result, index) => {
-      const entry = entries[index];
-      const card = text('article', '', 'order');
-      card.append(text('strong', entry.reference));
-      if (result.status === 'fulfilled') {
-        card.append(text('p', `${statusLabel(result.value)} · ${money(result.value.totalCents)}`));
-        const view = text('button', result.value.method === 'pix' ? 'Ver pedido e Pix' : 'Ver pedido');
-        view.type = 'button';
-        view.addEventListener('click', () => showPayment(entry).catch(error => setMessage(error.message, true)));
-        card.append(view);
-      } else card.append(text('p', 'Pedido temporariamente indisponível. Tente atualizar.'));
-      $('orders').append(card);
-    });
+    return refreshOrders();
+  }
+  function clearSelectedReceipt() {
+    if (receiptPreviewUrl) URL.revokeObjectURL(receiptPreviewUrl);
+    receiptPreviewUrl = null;
+    selectedReceipt = null;
+    receiptOwner = null;
+    $('receiptImage').value = '';
+    $('receiptPdf').value = '';
+    $('receiptPreview').removeAttribute('src');
+    $('receiptPreview').hidden = true;
+    $('receiptSelection').hidden = true;
+    $('receiptFileName').textContent = '';
+    renderReceiptControls();
+  }
+  function renderReceiptControls() {
+    for (const id of ['pickReceiptImage', 'pickReceiptPdf', 'clearReceipt']) $(id).disabled = uploadBusy;
+    $('uploadReceipt').disabled = uploadBusy || !selectedReceipt || receiptOwner !== currentPayment?.reference;
+  }
+  function selectReceipt(file) {
+    if (!file || !currentPayment || uploadBusy) return;
+    const inferred = /\.pdf$/i.test(file.name) ? 'application/pdf' : /\.png$/i.test(file.name) ? 'image/png' : /\.jpe?g$/i.test(file.name) ? 'image/jpeg' : '';
+    const type = file.type || inferred;
+    if (!['image/jpeg', 'image/png', 'application/pdf'].includes(type)) { setMessage('Escolha uma imagem JPG/PNG ou um arquivo PDF.', true, 'receiptStatus'); return; }
+    if (!file.size || file.size > 5 * 1024 * 1024) { setMessage('O comprovante deve ter conteúdo e até 5 MB.', true, 'receiptStatus'); return; }
+    clearSelectedReceipt();
+    selectedReceipt = file.type ? file : new File([file], file.name, { type });
+    receiptOwner = currentPayment.reference;
+    $('receiptFileName').textContent = file.name + ' · ' + Math.max(1, Math.ceil(file.size / 1024)) + ' KB';
+    $('receiptSelection').hidden = false;
+    if (type.startsWith('image/')) {
+      receiptPreviewUrl = URL.createObjectURL(selectedReceipt);
+      $('receiptPreview').src = receiptPreviewUrl;
+      $('receiptPreview').hidden = false;
+    }
+    setMessage('Arquivo selecionado. Confira e toque em Enviar comprovante.', false, 'receiptStatus');
+    renderReceiptControls();
   }
   async function showPayment(entry) {
+    if (receiptOwner && receiptOwner !== entry.reference) clearSelectedReceipt();
     currentPayment = entry;
+    renderReceiptControls();
     if (!$('paymentDialog').open) $('paymentDialog').showModal();
     const requestId = ++paymentRequest;
     $('paymentTitle').textContent = 'Pedido ' + entry.reference;
@@ -352,6 +410,7 @@
     $('cashInstructions').hidden = data.method !== 'cash' || !data.canPay;
     $('receiptForm').hidden = data.method !== 'pix' || !!data.receipt || (!data.canPay && data.paymentStatus !== 'paid' && data.status !== 'paid');
     $('cancelOrder').hidden = !data.canCancel;
+    if (data.receipt) clearSelectedReceipt();
     $('receiptStatus').textContent = data.receipt ? 'Comprovante enviado. O recebimento será conferido pela loja.' : '';
     if (data.receipt?.scanStatus === 'PENDING') {
       $('receiptStatus').textContent += ' A verificação automática do arquivo ainda não foi concluída.';
@@ -375,20 +434,20 @@
   async function uploadReceipt(event) {
     event.preventDefault();
     if (uploadBusy || !currentPayment) return;
-    const file = $('receiptFile').files[0];
+    const file = receiptOwner === currentPayment.reference ? selectedReceipt : null;
     if (!file) { setMessage('Selecione o comprovante que deseja enviar.', true, 'receiptStatus'); return; }
     if (file.size > 5 * 1024 * 1024) { setMessage('O comprovante deve ter até 5 MB.', true, 'receiptStatus'); return; }
     const body = new FormData();
     body.append('file', file);
     uploadBusy = true;
-    $('uploadReceipt').disabled = true;
+    renderReceiptControls();
     const entry = currentPayment;
     try {
       await orderApi(entry, '/receipt', { method: 'POST', body });
-      $('receiptFile').value = '';
+      if (receiptOwner === entry.reference) clearSelectedReceipt();
       if (currentPayment === entry) await showPayment(entry);
     } catch (error) { if (currentPayment === entry) setMessage(error.message, true, 'receiptStatus'); }
-    finally { uploadBusy = false; $('uploadReceipt').disabled = false; }
+    finally { uploadBusy = false; renderReceiptControls(); }
   }
 
   $('quantityForm').addEventListener('submit', event => {
@@ -415,6 +474,11 @@
     if (currentPayment) showPayment(currentPayment).catch(error => setMessage(error.message, true, 'paymentStatus'));
   });
   $('receiptForm').addEventListener('submit', uploadReceipt);
+  $('pickReceiptImage').addEventListener('click', () => { $('receiptImage').value = ''; $('receiptImage').click(); });
+  $('pickReceiptPdf').addEventListener('click', () => { $('receiptPdf').value = ''; $('receiptPdf').click(); });
+  $('receiptImage').addEventListener('change', () => selectReceipt($('receiptImage').files[0]));
+  $('receiptPdf').addEventListener('change', () => selectReceipt($('receiptPdf').files[0]));
+  $('clearReceipt').addEventListener('click', clearSelectedReceipt);
   $('startOrder').addEventListener('click', () => { $('orderIntentDialog').close(); openCustomerDetails(); });
   $('browseProducts').addEventListener('click', () => $('orderIntentDialog').close());
   $('identifyCustomer').addEventListener('click', openCustomerDetails);
@@ -433,7 +497,7 @@
   $('previousPage').addEventListener('click', () => { if (currentPage > 1) { currentPage--; load(false); } });
   $('nextPage').addEventListener('click', () => { if (currentPage < totalPages) { currentPage++; load(false); } });
   $('fulfillment').addEventListener('change', updateAddress);
-  $('paymentDialog').addEventListener('close', () => { currentPayment = null; paymentRequest++; });
+  $('paymentDialog').addEventListener('close', () => { currentPayment = null; paymentRequest++; clearSelectedReceipt(); });
   for (const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
   }

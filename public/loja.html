@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>Produtos — NextStock</title>
-  <link rel="stylesheet" href="/storefront.css?v=59d3ced4d8">
+  <link rel="stylesheet" href="/storefront.css?v=a1ac0b2b61">
   <link rel="stylesheet" href="/Css/mobile-portrait.css">
 </head>
 <body>
@@ -103,15 +103,28 @@
     </div>
     <p id="cashInstructions" hidden>Pagamento em dinheiro na retirada ou entrega. A loja confirmará o recebimento.</p>
     <form id="receiptForm" hidden>
-      <label>Comprovante de pagamento (opcional)<input id="receiptFile" type="file" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf"></label>
+      <p><strong>Anexar comprovante (opcional)</strong></p>
+      <div class="receipt-pickers">
+        <button id="pickReceiptImage" type="button">Escolher da galeria</button>
+        <button id="pickReceiptPdf" type="button" class="secondary">Escolher arquivo/PDF</button>
+      </div>
+      <input id="receiptImage" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" aria-label="Selecionar imagem do comprovante" hidden>
+      <input id="receiptPdf" type="file" accept="application/pdf,.pdf" aria-label="Selecionar PDF do comprovante" hidden>
+      <p class="receipt-help">Imagem salva no celular: escolha a galeria. Comprovante em PDF: procure em Recentes ou Downloads. As opções dependem do aparelho.</p>
+      <div id="receiptSelection" hidden>
+        <img id="receiptPreview" alt="Prévia do comprovante selecionado" hidden>
+        <p id="receiptFileName"></p>
+        <button id="clearReceipt" type="button" class="secondary">Remover arquivo</button>
+      </div>
       <p>JPEG, PNG ou PDF de até 5 MB. Enviar o comprovante não confirma o pagamento.</p>
-      <button id="uploadReceipt" type="submit">Enviar comprovante</button>
+      <button id="uploadReceipt" type="submit" disabled>Enviar comprovante</button>
     </form>
     <p id="receiptStatus" role="status" aria-live="polite"></p>
     <div id="receiptActions"></div>
     <button id="refreshPayment" type="button">Atualizar situação</button>
     <button id="cancelOrder" class="danger" type="button">Cancelar pedido</button>
   </dialog>
-  <script src="/storefront.js?v=f023587c9a" defer></script>
+  <script src="/storefront-ui.js?v=1c08c0f0d4" defer></script>
+  <script src="/storefront.js?v=ea8e30c4cd" defer></script>
 </body>
 </html>
