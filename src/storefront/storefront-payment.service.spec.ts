@@ -42,13 +42,11 @@ function setup() {
     $transaction: jest.fn(async (callback) => callback(prisma)),
   };
   const storefront: any = {
-    resolvePublic: jest
-      .fn()
-      .mockResolvedValue({
-        id: 'store-a',
-        tenantId: 'tenant-a',
-        branchId: 'branch-a',
-      }),
+    resolvePublic: jest.fn().mockResolvedValue({
+      id: 'store-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+    }),
     hashSecret: jest.fn().mockReturnValue('hash-a'),
   };
   const storage: any = {
@@ -74,6 +72,19 @@ const receiptFile = {
 };
 
 describe('Public order payments', () => {
+  it('anexa por administrador em pedido dinheiro sem confirmar pagamento e audita o responsável', async () => {
+    const { service, order, audit, prisma } = setup();
+    order.paymentMethod = OrderPaymentMethod.cash;
+    await service.attachAuthorizedReceipt(order, receiptFile, 'admin-id');
+    expect(order.status).toBe(OrderStatus.pending);
+    expect(audit.enqueue).toHaveBeenCalledWith(
+      prisma,
+      expect.objectContaining({
+        actorProfileId: 'admin-id',
+        eventType: 'orders.admin_receipt_uploaded',
+      }),
+    );
+  });
   it('exige token do próprio pedido e escopo da loja', async () => {
     const { service, prisma } = setup();
     await service.authorize('loja', 'NS-AAAA', token);

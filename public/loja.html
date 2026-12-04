@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>Produtos — NextStock</title>
-  <link rel="stylesheet" href="/storefront.css?v=cd7670595d">
+  <link rel="stylesheet" href="/storefront.css?v=0c41f77231">
   <link rel="stylesheet" href="/Css/mobile-portrait.css">
 </head>
 <body>
@@ -45,6 +45,13 @@
     </div>
   </dialog>
 
+  <dialog id="productDialog" aria-labelledby="productDetailTitle">
+    <form method="dialog"><button class="close" aria-label="Fechar detalhes do produto">×</button></form>
+    <h2 id="productDetailTitle"></h2>
+    <img id="productDetailImage" alt="" hidden>
+    <div class="gallery-controls"><button id="productImagePrevious" type="button">Anterior</button><span id="productImagePosition" aria-live="polite"></span><button id="productImageNext" type="button">Próxima</button></div>
+    <div id="productDetailInfo"></div>
+  </dialog>
   <dialog id="quantityDialog" aria-labelledby="quantityTitle">
     <form method="dialog"><button class="close" aria-label="Fechar seleção de quantidade">×</button></form>
     <h2 id="quantityTitle">Quantidade</h2>
@@ -125,6 +132,6 @@
     <button id="cancelOrder" class="danger" type="button">Cancelar pedido</button>
   </dialog>
   <script src="/storefront-ui.js?v=1c08c0f0d4" defer></script>
-  <script src="/storefront.js?v=4a4d107df6" defer></script>
+  <script src="/storefront.js?v=6f31ce2d67" defer></script>
 </body>
 </html>

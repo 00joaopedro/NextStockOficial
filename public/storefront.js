@@ -20,6 +20,8 @@
   let orderIntentShown = false;
   let knownActiveOrders = 0;
   let quantityProduct = null;
+  let detailProduct = null;
+  let detailImage = 0;
   let currentPayment = null;
   let busy = false;
   let uploadBusy = false;
@@ -155,7 +157,11 @@
       card.append(image);
     }
     card.append(text('h2', product.name), text('p', money(product.priceCents), 'price'));
+    card.append(text('p', 'Estoque: ' + (product.stock ?? product.maximumOrderQuantity ?? 0) + ' ' + (product.unit || 'UN')));
     if (product.description) card.append(text('p', product.description));
+    const details = text('button', 'Ver detalhes'); details.type = 'button'; details.addEventListener('click', () => openProductDetails(product)); card.append(details);
+    const image = card.querySelector('img');
+    if (image) { image.tabIndex = 0; image.setAttribute('role', 'button'); image.setAttribute('aria-label', 'Ver detalhes de ' + product.name); image.addEventListener('click', () => openProductDetails(product)); image.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openProductDetails(product); } }); }
     const add = text('button', product.available ? 'Adicionar ao carrinho' : 'Indisponível');
     add.type = 'button';
     add.disabled = !product.available;
@@ -174,8 +180,31 @@
       $('quantityDialog').showModal();
     });
     card.append(add);
+    card.addEventListener('click', event => { if (!event.target.closest('button') && event.target.tagName !== 'IMG') openProductDetails(product); });
     $('products').append(card);
   }
+  function openProductDetails(product) {
+    detailProduct = product;
+    detailImage = 0;
+    $('productDetailTitle').textContent = product.name;
+    $('productDetailInfo').replaceChildren();
+    for (const [label, value] of [['Preço', money(product.priceCents)], ['Estoque', (product.stock ?? product.maximumOrderQuantity ?? 0) + ' ' + (product.unit || 'UN')], ['Descrição', product.description], ['Código', product.code], ['Marca', product.brand], ['Categoria', product.category], ['Tamanho', product.size], ['Peso', product.weight], ['Altura', product.height]]) {
+      if (value !== undefined && value !== null && value !== '') $('productDetailInfo').append(text('p', label + ': ' + value));
+    }
+    renderProductImage();
+    $('productDialog').showModal();
+  }
+  function renderProductImage() {
+    const images = (detailProduct?.images || []).slice(0, 3);
+    $('productDetailImage').hidden = !images.length;
+    if (images.length) { $('productDetailImage').src = images[detailImage]; $('productDetailImage').alt = detailProduct.name + ' — imagem ' + (detailImage + 1); }
+    else $('productDetailImage').removeAttribute('src');
+    $('productImagePosition').textContent = images.length ? (detailImage + 1) + ' de ' + images.length : 'Sem imagem';
+    $('productImagePrevious').disabled = images.length < 2;
+    $('productImageNext').disabled = images.length < 2;
+  }
+  $('productImagePrevious').addEventListener('click', () => { detailImage = (detailImage - 1 + Math.min(3, detailProduct.images.length)) % Math.min(3, detailProduct.images.length); renderProductImage(); });
+  $('productImageNext').addEventListener('click', () => { detailImage = (detailImage + 1) % Math.min(3, detailProduct.images.length); renderProductImage(); });
   function openCustomerDetails() {
     orderIntentShown = true;
     $('cartDialog').classList.add('customer-entry');

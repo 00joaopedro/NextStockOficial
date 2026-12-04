@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -50,6 +51,38 @@ export class OrdersController {
       query,
       selectedBranchId,
       devContextMode,
+    );
+  }
+
+  @Post(':id/payment-receipt')
+  @Roles(Role.Admin)
+  async attachPaymentReceipt(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-nextstock-branch-id') branch?: string,
+    @Headers('x-nextstock-dev-context') mode?: string,
+  ) {
+    const file = await (
+      req as unknown as {
+        file(
+          options: object,
+        ): Promise<
+          | { filename: string; mimetype: string; toBuffer(): Promise<Buffer> }
+          | undefined
+        >;
+      }
+    ).file({ limits: { files: 1, fileSize: 5 * 1024 * 1024 } });
+    if (!file) throw new BadRequestException('Selecione um comprovante.');
+    return this.ordersService.attachPaymentReceipt(
+      req.user,
+      id,
+      {
+        buffer: await file.toBuffer(),
+        mimetype: file.mimetype,
+        originalname: file.filename,
+      },
+      branch,
+      mode,
     );
   }
 

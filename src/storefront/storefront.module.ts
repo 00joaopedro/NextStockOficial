@@ -22,6 +22,6 @@ import { StorefrontService } from './storefront.service';
   ],
   controllers: [StorefrontAdminController, StorefrontPublicController],
   providers: [StorefrontService, StorefrontPaymentService],
-  exports: [StorefrontService],
+  exports: [StorefrontService, StorefrontPaymentService],
 })
 export class StorefrontModule {}

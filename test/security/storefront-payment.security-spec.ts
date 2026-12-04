@@ -834,6 +834,62 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
       else process.env.BILLING_ENFORCEMENT_ENABLED = previousBilling;
     }
   });
+  it('permite anexo administrativo no escopo correto sem confirmar pagamento e bloqueia vendedor', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/public/storefronts/' + fixture.store.publicSlug + '/orders',
+      headers: { 'idempotency-key': randomUUID() },
+      payload: {
+        customerName: 'Cliente',
+        customerPhone: '11999990000',
+        fulfillmentType: 'pickup',
+        paymentMethod: 'cash',
+        items: [{ productSlug: 'abacaxi', quantity: 1 }],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const order = await prisma!.order.findFirstOrThrow({
+      where: { publicReference: created.json().order.reference },
+    });
+    const service = new OrdersService(
+      prisma as any,
+      new TenantContextService(prisma as any, {} as any),
+      sales,
+      storage,
+      app.get(StorefrontPaymentService),
+    );
+    await service.attachPaymentReceipt(admin, order.id, {
+      buffer: Buffer.from('%PDF-1.4 test'),
+      mimetype: 'application/pdf',
+    });
+    const updated = await prisma!.order.findUniqueOrThrow({
+      where: { id: order.id },
+      include: { paymentReceipt: true },
+    });
+    expect(updated.paymentReceipt).not.toBeNull();
+    expect(updated.status).toBe('pending');
+    expect(await prisma!.sale.count({ where: { orderId: order.id } })).toBe(0);
+    const denied = new OrdersService(
+      prisma as any,
+      {
+        resolve: () =>
+          Promise.resolve({
+            role: Role.Vendedor,
+            tenantId: fixture.tenant.id,
+            branchId: fixture.branch.id,
+          }),
+      } as any,
+      sales,
+      storage,
+      app.get(StorefrontPaymentService),
+    );
+    await expect(
+      denied.attachPaymentReceipt(admin, order.id, {
+        buffer: Buffer.from('pdf'),
+        mimetype: 'application/pdf',
+      }),
+    ).rejects.toThrow('Somente administrador');
+  });
   it('pagina em 12 produtos sem repetição e aplica busca ao total', async () => {
     for (let i = 0; i < 13; i++)
       await createProduct(prisma!, {

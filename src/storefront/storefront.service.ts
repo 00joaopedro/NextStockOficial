@@ -423,6 +423,12 @@ export class StorefrontService {
         product: {
           select: {
             name: true,
+            sku: true,
+            brand: true,
+            weight: true,
+            height: true,
+            clothingSize: true,
+            apparelSize: true,
             description: true,
             salePriceCents: true,
             quantity: true,
@@ -432,7 +438,7 @@ export class StorefrontService {
             unit: true,
             images: {
               orderBy: { createdAt: 'desc' },
-              take: 1,
+              take: 3,
               select: {
                 thumbnailPath: true,
                 mediumPath: true,
@@ -487,6 +493,12 @@ export class StorefrontService {
         product: {
           select: {
             name: true,
+            sku: true,
+            brand: true,
+            weight: true,
+            height: true,
+            clothingSize: true,
+            apparelSize: true,
             description: true,
             salePriceCents: true,
             quantity: true,
@@ -1115,6 +1127,16 @@ export class StorefrontService {
     return {
       slug: item.publicSlug,
       name: item.product.name,
+      code: item.product.sku || null,
+      brand: item.product.brand || null,
+      weight: item.product.weight || null,
+      height: item.product.height || null,
+      size: item.product.apparelSize || item.product.clothingSize || null,
+      stock: Number(
+        item.product.isWeighable
+          ? item.product.quantityDecimal
+          : item.product.quantity,
+      ),
       description: item.product.description,
       priceCents: item.product.salePriceCents,
       currency: 'BRL',
