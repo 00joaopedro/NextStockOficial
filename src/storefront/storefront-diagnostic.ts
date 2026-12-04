@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { storefrontRuntime } from '../config/storefront-runtime';
 import { BillingEntitlementService } from '../billing/billing-entitlement.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { storefrontAvailability } from './storefront-availability';
@@ -44,6 +45,8 @@ export async function storefrontDiagnostic(
           where: { storefrontId: store.id, product: scope },
         })
       : 0;
+  const runtime = storefrontRuntime();
+  const availability = storefrontAvailability(store, access);
   return {
     found: !!store,
     resolvedByAlias,
@@ -53,10 +56,15 @@ export async function storefrontDiagnostic(
     publicUrl: store ? publicStorefrontUrl(store.publicSlug) : null,
     billingEnforced:
       process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() === 'true',
-    publicReadEnabled: process.env.STOREFRONT_PUBLIC_READ_ENABLED !== 'false',
+    ...runtime,
+    orderingReady:
+      availability.available &&
+      runtime.orderingEnabled &&
+      runtime.tokenSecretConfigured &&
+      store?.orderingEnabled === true,
     financialReason: financial?.reason ?? null,
     accessReason: access?.reason ?? null,
-    availability: storefrontAvailability(store, access),
+    availability,
     productCount,
     publicProductCount,
     catalogComplete: productCount === publicProductCount,

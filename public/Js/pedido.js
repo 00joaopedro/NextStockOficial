@@ -256,6 +256,7 @@
           <button class="btn cancel" data-action="cancel" ${previewMode || !isAdmin || financial !== "unpaid" || !["pending", "preparing"].includes(order.status) ? "disabled" : ""}>Cancelar pedido</button>
           <button class="btn success" data-action="confirm-payment" ${previewMode || !isAdmin || expired || financial !== 'unpaid' || !['pending','preparing','delivered'].includes(order.status) ? 'disabled' : ''}>${financial === 'paid' ? 'Pagamento confirmado' : 'Confirmar recebimento'}</button>
           ${order.paymentReceipt ? '<button class="btn info" data-action="payment-receipt">Consultar comprovante</button><span class="receipt-link"></span>' : ''}
+          ${isAdmin && !order.paymentReceipt ? '<button class="btn info" data-action="attach-receipt">Anexar comprovante</button>' : ''}
           <button class="btn success" data-action="print">Imprimir recibo</button>
           <button class="btn info" data-action="nfe">NF-e</button>
         </div>
@@ -294,6 +295,22 @@
           await apiFetch(`/orders/${order.id}/confirm-payment`, { method: 'POST' });
           await loadOrders();
         });
+      });
+      card.querySelector('[data-action="attach-receipt"]')?.addEventListener('click', event => {
+        event.stopPropagation();
+        const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf';
+        input.addEventListener('change', () => {
+          const file = input.files[0]; if (!file) return;
+          if (!file.size || file.size > 5 * 1024 * 1024) { alert('Selecione um comprovante de até 5 MB.'); return; }
+          perform(event.currentTarget, order.id, async () => {
+            const body = new FormData(); body.append('file', file);
+            const headers = buildHeaders(); delete headers['Content-Type']; delete headers['content-type'];
+            const response = await fetch('/api/orders/' + encodeURIComponent(order.id) + '/payment-receipt', { method: 'POST', credentials: 'include', headers, body });
+            const data = await response.json(); if (!response.ok) throw new Error(data.message || 'Não foi possível anexar o comprovante.');
+            await loadOrders();
+          });
+        });
+        input.click();
       });
       card.querySelector('[data-action="payment-receipt"]')?.addEventListener('click', event => {
         event.stopPropagation();

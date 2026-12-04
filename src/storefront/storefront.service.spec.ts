@@ -59,6 +59,7 @@ describe('StorefrontService security boundaries', () => {
   it('mantem storefront invisivel quando assinatura nao existe', async () => {
     const { service, prisma, billing } = setup();
     process.env.STOREFRONT_PUBLIC_READ_ENABLED = 'true';
+    process.env.STOREFRONT_ORDERING_ENABLED = 'true';
     prisma.storefront.findUnique.mockResolvedValue({
       id: 'store',
       tenantId: 'tenant-a',
@@ -79,6 +80,7 @@ describe('StorefrontService security boundaries', () => {
   it('retorna somente identidade publica para assinatura ativa', async () => {
     const { service, prisma, billing } = setup();
     process.env.STOREFRONT_PUBLIC_READ_ENABLED = 'true';
+    process.env.STOREFRONT_ORDERING_ENABLED = 'true';
     prisma.storefront.findUnique.mockResolvedValue({
       id: 'store',
       tenantId: 'tenant-a',

@@ -34,7 +34,10 @@ describe('public storefront frontend isolation', () => {
   });
 
   it('mantém comprovante opcional e conteúdo dinâmico sem HTML injetado', () => {
-    expect(html).toContain('Comprovante de pagamento (opcional)');
+    expect(html).toContain('Anexar comprovante (opcional)');
+    expect(html).toContain('Escolher da galeria');
+    expect(html).toContain('Escolher arquivo/PDF');
+    expect(html).not.toContain(' capture=');
     expect(html).toContain('id="pixCopyPaste" readonly');
     expect(script).toContain('textContent');
     expect(script).not.toContain('innerHTML');

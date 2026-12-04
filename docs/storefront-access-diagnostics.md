@@ -34,8 +34,8 @@ Saída: found, status, branchActive, mode, billingEnforced, publicReadEnabled,
 financialReason, accessReason, availability, productCount, publicProductCount e
 catalogComplete. Resolve aliases permanentes, assim como a API pública.
 
-Exit 0: disponível e contagens de catálogo correspondentes; 2: indisponível ou
-catálogo incompleto; 1: diagnóstico não concluído. Uma loja legitimamente sem
+Exit 0: leitura/pedidos disponíveis e contagens de catálogo correspondentes;
+2: indisponível, pedidos não prontos ou catálogo incompleto; 1: diagnóstico não concluído. Uma loja legitimamente sem
 produtos tem contagens zero/zero; estar disponível não implica ter produtos.
 O diagnóstico não atesta processamento Pix ou disponibilidade de imagens.
 
@@ -116,3 +116,60 @@ de campos obrigatórios; confirmação sem POST de pedido; submissão no formul�
 de dados sem criar pedido; compra explícita preservando email/endereço;
 paginação 12 itens e grade 3 colunas; ausência de nova pergunta na busca/paginação.
 Nenhum pedido de produção foi criado nesses testes.
+
+## Correção da configuração real e ativação (03/12/2026)
+
+Causa reproduzida: as três variáveis STOREFRONT não estavam definidas no
+serviço Railway. validateEnvironment preenchia leitura/pedidos com false,
+mas o diagnóstico sem bootstrap tratava ausência como leitura permitida.
+O servidor devolvia 404 antes de consultar loja/produtos, enquanto o comando
+isolado dizia AVAILABLE. Os dados estavam válidos: loja publicada, filial
+ativa, modo padrão, trial autorizado e um produto associado.
+
+Agora storefrontRuntime interpreta ausência como false em todos os contextos.
+O schema usa o mesmo padrão; o comando executa validateEnvironment antes de
+abrir o banco. A saída inclui publicReadEnabled, orderingEnabled,
+tokenSecretConfigured e orderingReady. O segredo nunca é impresso. Exit 2
+indica leitura, catálogo ou recebimento de pedidos não pronto; exit 1 indica
+falha de execução/configuração. availability continua descrevendo a leitura,
+enquanto orderingReady descreve se a configuração permite receber pedidos.
+O comando é somente de leitura, com a mesma transação READ ONLY anterior.
+
+Leitura global desativada devolve 503 temporário; loja inexistente, pausada ou
+sem autorização mantém resposta genérica 404. GET de loja/catálogo recebe
+Cache-Control: no-store. A API expõe orderingEnabled=false quando os pedidos
+globais estão desativados, mesmo que a configuração da filial aceite pedidos.
+O Perfil recebe as flags efetivas e a presença válida do segredo, sem seu valor.
+Não houve flexibilização de assinatura, publicação, filial ou isolamento.
+
+### Configuração operacional
+
+Para disponibilizar o recurso no serviço correto:
+
+```dotenv
+STOREFRONT_PUBLIC_READ_ENABLED=true
+STOREFRONT_ORDERING_ENABLED=true
+# Cadastrar no gerenciador de segredos, nunca no repositório:
+# STOREFRONT_TOKEN_SECRET=<segredo aleatório permanente com pelo menos 32 caracteres>
+```
+
+As três variáveis devem ser aplicadas juntas. Habilitar pedidos sem segredo
+válido impede a inicialização em produção. Não trocar um segredo já existente
+nem gerar outro em cada deploy; preserve os tokens de acompanhamento.
+A configuração é do serviço/ambiente: todas as lojas publicadas e autorizadas
+nesse ambiente passam a usar o recurso. Não é necessário recriar links.
+
+### Operação realizada separadamente do PR
+
+Ativadas as duas flags e cadastrado o segredo ausente no serviço NestJS,
+production, projeto harmonious-wholeness. Nenhuma variável existente de
+assinatura foi alterada. Reimplantação da main já aprovada (merge do PR 253),
+commit 15797417a9351ba54257d62a194a7fa38795d0db, observada em SUCCESS.
+Deployment: 5b4747ff-4ffc-4ee9-98f6-905565dc54f9.
+
+Verificação anônima: readiness 200, loja 200, catálogo page=1 com pageSize=12,
+total=1 e produto Camisa. A rota administrativa /api/storefront manteve 401.
+No navegador: nome Maximus 4, pergunta Sim/Não, formulário automático após Sim,
+fechamento do formulário e produto visível. Não foram criados pedidos reais,
+alterados produtos ou movimentados pagamentos em produção.
+O PR de código permanece separado: a ativação não depende de fazer seu merge.

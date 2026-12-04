@@ -1,3 +1,4 @@
+import { StorefrontModule } from '../storefront/storefront.module';
 import { Module } from '@nestjs/common';
 import { StorageModule } from '../storage/storage.module';
 import { AuthModule } from '../auth/auth.module';
@@ -16,6 +17,7 @@ import { OrdersService } from './orders.service';
     SystemModule,
     SalesModule,
     StorageModule,
+    StorefrontModule,
   ],
   controllers: [OrdersController],
   providers: [OrdersService],

@@ -120,9 +120,28 @@ export class StorefrontPaymentService {
     },
   ) {
     const order = await this.authorize(slug, reference, token);
+    return this.attachAuthorizedReceipt(order, file);
+  }
+
+  // Internal entry point; callers must resolve a guest token or scoped Admin first.
+  async attachAuthorizedReceipt(
+    order: Awaited<ReturnType<StorefrontPaymentService['authorize']>>,
+    file: {
+      buffer: Buffer;
+      mimetype: string;
+      originalname?: string;
+      size?: number;
+    },
+    actorId?: string,
+  ) {
     if (
-      order.paymentMethod !== OrderPaymentMethod.pix ||
-      (!this.payable(order) && orderPaymentState(order) !== 'paid')
+      (!actorId && order.paymentMethod !== OrderPaymentMethod.pix) ||
+      (actorId
+        ? [OrderStatus.canceled, OrderStatus.refunded].includes(
+            order.status as 'canceled' | 'refunded',
+          ) ||
+          ['refunded', 'reversal_pending'].includes(orderPaymentState(order))
+        : !this.payable(order) && orderPaymentState(order) !== 'paid')
     ) {
       throw new ConflictException(
         'Este pedido não aceita envio de comprovante.',
@@ -153,7 +172,16 @@ export class StorefrontPaymentService {
           where: { id: order.id },
           include: { sale: { select: { status: true } } },
         });
-        if (!this.payable(current) && orderPaymentState(current) !== 'paid') {
+        if (
+          actorId
+            ? [OrderStatus.canceled, OrderStatus.refunded].includes(
+                current.status as 'canceled' | 'refunded',
+              ) ||
+              ['refunded', 'reversal_pending'].includes(
+                orderPaymentState(current),
+              )
+            : !this.payable(current) && orderPaymentState(current) !== 'paid'
+        ) {
           throw new ConflictException(
             'O pedido foi cancelado ou expirou durante o envio.',
           );
@@ -168,8 +196,11 @@ export class StorefrontPaymentService {
         });
         await this.audit.enqueue(tx, {
           operationId: `storefront:receipt:${randomUUID()}`,
-          eventType: 'storefront.receipt_uploaded',
+          eventType: actorId
+            ? 'orders.admin_receipt_uploaded'
+            : 'storefront.receipt_uploaded',
           action: 'upload_receipt',
+          actorProfileId: actorId,
           outcome: AuditOutcome.SUCCESS,
           tenantId: order.tenantId,
           branchId: order.branchId,
@@ -207,7 +238,14 @@ export class StorefrontPaymentService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const winner = await this.authorize(slug, reference, token);
+        const winner = await this.prisma.order.findFirstOrThrow({
+          where: {
+            id: order.id,
+            tenantId: order.tenantId,
+            branchId: order.branchId,
+          },
+          include: { paymentReceipt: { include: { storedFile: true } } },
+        });
         if (winner.paymentReceipt?.contentHash === contentHash) {
           return {
             ok: true,

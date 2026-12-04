@@ -778,6 +778,118 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
       else process.env.BILLING_ENFORCEMENT_ENABLED = previous;
     }
   });
+  it('mantém API e diagnóstico coerentes com flags ausentes e navegação sem pedidos', async () => {
+    const previousRead = process.env.STOREFRONT_PUBLIC_READ_ENABLED;
+    const previousOrdering = process.env.STOREFRONT_ORDERING_ENABLED;
+    const previousBilling = process.env.BILLING_ENFORCEMENT_ENABLED;
+    const service = new StorefrontService(
+      prisma as any,
+      {} as any,
+      new BillingEntitlementService(prisma as any),
+      storage,
+      {} as any,
+    );
+    try {
+      process.env.BILLING_ENFORCEMENT_ENABLED = 'false';
+      delete process.env.STOREFRONT_PUBLIC_READ_ENABLED;
+      delete process.env.STOREFRONT_ORDERING_ENABLED;
+      const report = await prisma!.$transaction(async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        return storefrontDiagnostic(tx, fixture.store.publicSlug);
+      });
+      expect(report).toMatchObject({
+        found: true,
+        publicReadEnabled: false,
+        orderingEnabled: false,
+        orderingReady: false,
+        availability: { available: false, code: 'DISABLED' },
+      });
+      await expect(
+        service.getPublic(fixture.store.publicSlug),
+      ).rejects.toMatchObject({ status: 503 });
+      process.env.STOREFRONT_PUBLIC_READ_ENABLED = 'true';
+      const catalog = await service.listPublicProducts(
+        fixture.store.publicSlug,
+        { page: 1 },
+      );
+      expect(catalog.products).toHaveLength(1);
+      expect(catalog.store.orderingEnabled).toBe(false);
+      await expect(
+        service.createGuestOrder(
+          fixture.store.publicSlug,
+          undefined,
+          {} as any,
+          {},
+        ),
+      ).rejects.toMatchObject({ status: 503 });
+    } finally {
+      if (previousRead === undefined)
+        delete process.env.STOREFRONT_PUBLIC_READ_ENABLED;
+      else process.env.STOREFRONT_PUBLIC_READ_ENABLED = previousRead;
+      if (previousOrdering === undefined)
+        delete process.env.STOREFRONT_ORDERING_ENABLED;
+      else process.env.STOREFRONT_ORDERING_ENABLED = previousOrdering;
+      if (previousBilling === undefined)
+        delete process.env.BILLING_ENFORCEMENT_ENABLED;
+      else process.env.BILLING_ENFORCEMENT_ENABLED = previousBilling;
+    }
+  });
+  it('permite anexo administrativo no escopo correto sem confirmar pagamento e bloqueia vendedor', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/public/storefronts/' + fixture.store.publicSlug + '/orders',
+      headers: { 'idempotency-key': randomUUID() },
+      payload: {
+        customerName: 'Cliente',
+        customerPhone: '11999990000',
+        fulfillmentType: 'pickup',
+        paymentMethod: 'cash',
+        items: [{ productSlug: 'abacaxi', quantity: 1 }],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const order = await prisma!.order.findFirstOrThrow({
+      where: { publicReference: created.json().order.reference },
+    });
+    const service = new OrdersService(
+      prisma as any,
+      new TenantContextService(prisma as any, {} as any),
+      sales,
+      storage,
+      app.get(StorefrontPaymentService),
+    );
+    await service.attachPaymentReceipt(admin, order.id, {
+      buffer: Buffer.from('%PDF-1.4 test'),
+      mimetype: 'application/pdf',
+    });
+    const updated = await prisma!.order.findUniqueOrThrow({
+      where: { id: order.id },
+      include: { paymentReceipt: true },
+    });
+    expect(updated.paymentReceipt).not.toBeNull();
+    expect(updated.status).toBe('pending');
+    expect(await prisma!.sale.count({ where: { orderId: order.id } })).toBe(0);
+    const denied = new OrdersService(
+      prisma as any,
+      {
+        resolve: () =>
+          Promise.resolve({
+            role: Role.Vendedor,
+            tenantId: fixture.tenant.id,
+            branchId: fixture.branch.id,
+          }),
+      } as any,
+      sales,
+      storage,
+      app.get(StorefrontPaymentService),
+    );
+    await expect(
+      denied.attachPaymentReceipt(admin, order.id, {
+        buffer: Buffer.from('pdf'),
+        mimetype: 'application/pdf',
+      }),
+    ).rejects.toThrow('Somente administrador');
+  });
   it('pagina em 12 produtos sem repetição e aplica busca ao total', async () => {
     for (let i = 0; i < 13; i++)
       await createProduct(prisma!, {
@@ -803,6 +915,102 @@ describeDatabase('Public Pix checkout and receipt isolation', () => {
     expect(
       new Set([...first.products, ...second.products].map((p) => p.slug)).size,
     ).toBe(14);
+  });
+  it('filtra todo o catálogo por preço e marca normalizada antes de paginar sem vazar outra loja', async () => {
+    const brands = [' Nike  Sports ', 'NIKE SPORTS', 'nike sports'];
+    for (let i = 0; i < 26; i++) {
+      const product = await createProduct(prisma!, {
+        tenant: fixture.tenant,
+        branch: fixture.branch,
+      });
+      await prisma!.product.update({
+        where: { id: product.id },
+        data: {
+          brand: brands[i % brands.length],
+          name: 'Tênis ' + i,
+          salePriceCents: i === 25 ? 5001 : 5000,
+        },
+      });
+    }
+    const other = await createTenant(prisma!);
+    const otherBranch = await createBranch(prisma!, other);
+    const foreign = await createProduct(prisma!, {
+      tenant: other,
+      branch: otherBranch,
+    });
+    await prisma!.product.update({
+      where: { id: foreign.id },
+      data: { brand: 'Segredo Outra Loja', salePriceCents: 1 },
+    });
+    await prisma!.storefront.create({
+      data: {
+        tenantId: other.id,
+        branchId: otherBranch.id,
+        publicSlug: 'other-' + randomUUID(),
+        publicName: 'Outra',
+        status: StorefrontStatus.active,
+        orderingEnabled: true,
+        pickupEnabled: true,
+      },
+    });
+    const base =
+      '/api/public/storefronts/' + fixture.store.publicSlug + '/products';
+    const read = async (query: string) => {
+      const response = await app.inject({ method: 'GET', url: base + query });
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    };
+    const first = await read(
+      '?page=1&brand=NiKe%20%20Sports&maxPriceCents=5000',
+    );
+    const second = await read('?page=2&brand=nike%20sports&maxPriceCents=5000');
+    const third = await read('?page=3&brand=NIKE%20SPORTS&maxPriceCents=5000');
+    expect(first).toMatchObject({ total: 25, totalPages: 3, pageSize: 12 });
+    expect([
+      first.products.length,
+      second.products.length,
+      third.products.length,
+    ]).toEqual([12, 12, 1]);
+    expect(
+      new Set(
+        [...first.products, ...second.products, ...third.products].map(
+          (p) => p.slug,
+        ),
+      ).size,
+    ).toBe(25);
+    expect(first.brands).toHaveLength(1);
+    expect(first.brands[0].value).toBe('nike sports');
+    expect(JSON.stringify(first)).not.toContain('Segredo Outra Loja');
+    expect(
+      (await read('?page=1&maxPriceCents=1132')).products.map((p) => p.slug),
+    ).toContain('abacaxi');
+    expect((await read('?page=1&brand=unknown')).total).toBe(0);
+    expect(
+      (await read('?page=1&brand=nike%20sports&maxPriceCents=4999')).total,
+    ).toBe(0);
+    const search = await read(
+      '?page=1&brand=nike%20sports&maxPriceCents=5000&q=' +
+        encodeURIComponent('Tênis 24'),
+    );
+    expect(search.total).toBe(1);
+    for (const value of ['-1', '1.5', 'bad', '2147483648'])
+      expect(
+        (
+          await app.inject({
+            method: 'GET',
+            url: base + '?maxPriceCents=' + value,
+          })
+        ).statusCode,
+      ).toBe(400);
+    await prisma!.product.update({
+      where: { id: fixture.product.id },
+      data: { brand: 'Marca Nova', salePriceCents: 0 },
+    });
+    expect(
+      (await read('?page=1&brand=MARCA%20NOVA&maxPriceCents=0')).products.map(
+        (p) => p.slug,
+      ),
+    ).toContain('abacaxi');
   });
   it('persiste endereço de retirada e apresenta nos detalhes administrativos', async () => {
     const address = {

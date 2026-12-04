@@ -1,8 +1,10 @@
+import { StorefrontPaymentService } from '../storefront/storefront-payment.service';
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
+  Optional,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -61,6 +63,7 @@ export class OrdersService {
     private readonly tenantContext: TenantContextService,
     private readonly salesService: SalesService,
     private readonly storage?: SupabaseStorageService,
+    @Optional() private readonly storefrontPayments?: StorefrontPaymentService,
   ) {}
 
   async findAll(
@@ -117,6 +120,40 @@ export class OrdersService {
       id,
     );
     return { order: this.formatOrder(order) };
+  }
+
+  async attachPaymentReceipt(
+    user: AuthenticatedUser | undefined,
+    id: string,
+    file: { buffer: Buffer; mimetype: string; originalname?: string },
+    branch?: string,
+    mode?: string,
+  ) {
+    const context = await this.resolveContext(user, branch, mode, true);
+    if (context.role !== Role.Admin)
+      throw new ForbiddenException(
+        'Somente administrador pode anexar comprovante.',
+      );
+    const order = await this.prisma.order.findFirst({
+      where: {
+        id,
+        tenantId: context.tenantId,
+        branchId: context.branchId!,
+        deletedAt: null,
+      },
+      include: {
+        sale: { select: { status: true } },
+        paymentReceipt: { include: { storedFile: true } },
+      },
+    });
+    if (!order) throw new NotFoundException('Pedido não encontrado.');
+    if (!this.storefrontPayments)
+      throw new BadRequestException('Envio de comprovante indisponível.');
+    return this.storefrontPayments.attachAuthorizedReceipt(
+      order,
+      file,
+      context.userId,
+    );
   }
 
   async paymentReceipt(

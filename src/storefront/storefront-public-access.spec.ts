@@ -7,7 +7,11 @@ import { ValidationPipe } from '@nestjs/common';
 import { StorefrontPublicController } from './storefront.controller';
 import { StorefrontPaymentService } from './storefront-payment.service';
 import { PublicRateLimitGuard } from '../security/public-rate-limit.guard';
-import { Logger, NotFoundException } from '@nestjs/common';
+import {
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import {
   StorefrontStatus,
   SubscriptionStatus,
@@ -38,6 +42,7 @@ describe('Public storefront with real tenant billing policy', () => {
       pickupEnabled: true,
     };
     const prisma = {
+      product: { groupBy: jest.fn().mockResolvedValue([]) },
       storefront: { findUnique: jest.fn().mockResolvedValue(store) },
       storefrontSlugRedirect: {
         findUnique: jest.fn(),
@@ -66,6 +71,7 @@ describe('Public storefront with real tenant billing policy', () => {
       {} as never,
     );
     process.env.STOREFRONT_PUBLIC_READ_ENABLED = 'true';
+    process.env.STOREFRONT_ORDERING_ENABLED = 'true';
     process.env.BILLING_ENFORCEMENT_ENABLED = 'false';
     return { service, prisma, store };
   }
@@ -199,7 +205,9 @@ describe('Public storefront with real tenant billing policy', () => {
       if (restriction === 'disabled')
         process.env.STOREFRONT_PUBLIC_READ_ENABLED = 'false';
       await expect(service.getPublic('maximus-4')).rejects.toBeInstanceOf(
-        NotFoundException,
+        restriction === 'disabled'
+          ? ServiceUnavailableException
+          : NotFoundException,
       );
     },
   );

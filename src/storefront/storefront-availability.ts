@@ -1,3 +1,4 @@
+import { storefrontRuntime } from '../config/storefront-runtime';
 import { StorefrontStatus, SystemMode } from '@prisma/client';
 import type { BillingEntitlement } from '../billing/billing-entitlement.service';
 
@@ -8,7 +9,7 @@ export function storefrontAvailability(
     tenant?: { mode: SystemMode };
   } | null,
   entitlement: BillingEntitlement | null,
-  readEnabled = process.env.STOREFRONT_PUBLIC_READ_ENABLED !== 'false',
+  readEnabled = storefrontRuntime().publicReadEnabled,
 ) {
   if (!store)
     return {
