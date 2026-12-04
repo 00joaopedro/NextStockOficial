@@ -56,3 +56,17 @@ requisições da demonstração; arquivos selecionados ficam no navegador e o en
 é simulado. Não usa dados de cliente, QR Pix real nem API de produção. A prévia
 permite experimentar os seletores no próprio celular antes de fazer merge.
 O fluxo real usa o endereço da loja após implantação do PR aprovado.
+
+## Prévia de imagem robusta
+
+A seleção anterior mostrava o elemento img antes do evento load e não tratava
+error. Um endereço blob bloqueado pela hospedagem ou um arquivo que o navegador
+não conseguisse decodificar deixava uma área vazia sem explicação. O arquivo
+original do celular não está disponível para confirmar qual falha ocorreu nele.
+Agora FileReader lê JPG/PNG localmente como data URL; a imagem só aparece depois
+de load. Falhas de leitura/decodificação mostram aviso, mantendo o arquivo
+selecionado disponível para envio ou troca. Nenhum arquivo é enviado para gerar
+a prévia. Um identificador descarta leituras antigas após trocar/remover/fechar.
+Tamanho continua limitado a 5 MB. CSS mantém proporção e altura automática.
+QA verifica naturalWidth real de PNG e JPEG sob CSP que permite data e bloqueia
+blob, além da seleção/PDF, troca de pedido e envio único já testados.

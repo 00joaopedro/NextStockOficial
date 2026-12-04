@@ -26,7 +26,7 @@
   let paymentRequest = 0;
   let selectedReceipt = null;
   let receiptOwner = null;
-  let receiptPreviewUrl = null;
+  let receiptPreviewRequest = 0;
 
   function read(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback; }
@@ -345,8 +345,7 @@
     return refreshOrders();
   }
   function clearSelectedReceipt() {
-    if (receiptPreviewUrl) URL.revokeObjectURL(receiptPreviewUrl);
-    receiptPreviewUrl = null;
+    receiptPreviewRequest++;
     selectedReceipt = null;
     receiptOwner = null;
     $('receiptImage').value = '';
@@ -373,9 +372,25 @@
     $('receiptFileName').textContent = file.name + ' · ' + Math.max(1, Math.ceil(file.size / 1024)) + ' KB';
     $('receiptSelection').hidden = false;
     if (type.startsWith('image/')) {
-      receiptPreviewUrl = URL.createObjectURL(selectedReceipt);
-      $('receiptPreview').src = receiptPreviewUrl;
-      $('receiptPreview').hidden = false;
+      const previewRequest = ++receiptPreviewRequest;
+      const reader = new FileReader();
+      const preview = $('receiptPreview');
+      const failed = () => {
+        if (previewRequest !== receiptPreviewRequest) return;
+        preview.hidden = true;
+        preview.removeAttribute('src');
+        setMessage('Não foi possível mostrar a prévia desta imagem. Você pode selecionar outra ou enviar o arquivo selecionado.', true, 'receiptStatus');
+      };
+      reader.onload = () => {
+        if (previewRequest !== receiptPreviewRequest) return;
+        preview.onload = () => {
+          if (previewRequest === receiptPreviewRequest) preview.hidden = false;
+        };
+        preview.onerror = failed;
+        preview.src = String(reader.result);
+      };
+      reader.onerror = failed;
+      reader.readAsDataURL(selectedReceipt);
     }
     setMessage('Arquivo selecionado. Confira e toque em Enviar comprovante.', false, 'receiptStatus');
     renderReceiptControls();
