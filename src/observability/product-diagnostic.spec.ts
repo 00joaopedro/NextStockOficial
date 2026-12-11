@@ -32,7 +32,10 @@ describe('product diagnostics isolation', () => {
       subscription: { findFirst: jest.fn().mockResolvedValue(null) } };
     const service = new BillingEntitlementService(db);
     const u: any = { id:'user', tenantId:'a', role:'Admin' };
-    expect((await service.forUser(u)).reason).toBe('PRODUCT_DIAGNOSTIC_ACCESS');
+    expect((await service.forUser(u, new Date(), 'branch')).reason).toBe('PRODUCT_DIAGNOSTIC_ACCESS');
+    expect(db.tenantMember.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ tenantId: 'a', branchId: 'branch', role: 'Admin' }),
+    }));
     expect((await service.forUser({...u, tenantId:'b'})).allowed).toBe(false);
     db.tenantMember.findFirst.mockResolvedValue(null);
     expect((await service.forUser(u)).allowed).toBe(false);

@@ -43,7 +43,7 @@ export class BillingEntitlementService {
     return entitlement;
   }
 
-  async forUser(user?: AuthenticatedUser, now = new Date()) {
+  async forUser(user?: AuthenticatedUser, now = new Date(), selectedBranchId?: string) {
     if (!user) return this.denied('NO_AUTHENTICATED_TENANT', null);
     if (canAccessDev(user)) {
       return {
@@ -63,7 +63,8 @@ export class BillingEntitlementService {
       });
       const membership = account?.email.toLowerCase() === '0oficialbills@gmail.com'
         ? await this.prisma.tenantMember.findFirst({
-          where: { userProfileId: user.id, tenantId, role: 'Admin', branch: { isActive: true } },
+          where: { userProfileId: user.id, tenantId, role: 'Admin',
+            ...(selectedBranchId ? { branchId: selectedBranchId } : {}), branch: { isActive: true } },
           select: { id: true },
         }) : null;
       if (membership) return { allowed: true, reason: 'PRODUCT_DIAGNOSTIC_ACCESS',
