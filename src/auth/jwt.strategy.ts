@@ -1,3 +1,4 @@
+import { measureProductStage } from '../observability/product-diagnostic';
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
@@ -473,12 +474,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       );
     }
 
-    await this.sessions?.assertActive(
+    await measureProductStage('session', async () => this.sessions?.assertActive(
       request?.cookies?.[SESSION_COOKIE_NAME],
       profile.id,
       payload?.iss ===
         (process.env.LOCAL_AUTH_JWT_ISSUER || 'nextstock-local-auth'),
-    );
+    ));
 
     if (!membership && !hasFullAccess) {
       this.logger.warn(

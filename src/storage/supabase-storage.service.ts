@@ -1,3 +1,4 @@
+import { measureProductStage } from '../observability/product-diagnostic';
 import {
   BadRequestException,
   Injectable,
@@ -176,12 +177,12 @@ export class SupabaseStorageService {
         1,
       );
       try {
-        await this.uploadBuffer(
+        await measureProductStage('storageUpload', async () => this.uploadBuffer(
           this.getExpenseFilesBucket(),
           storagePath,
           optimized.full.buffer,
           optimized.full.mimeType,
-        );
+        ));
         await this.storedFiles?.register({
           tenantId: input.tenantId,
           branchId: input.branchId,
@@ -808,26 +809,26 @@ export class SupabaseStorageService {
     const uploadedPaths: string[] = [];
 
     try {
-      const fileUrl = await this.uploadBuffer(
+      const fileUrl = await measureProductStage('storageUpload', async () => this.uploadBuffer(
         bucket,
         paths.storagePath,
         optimized.full.buffer,
         optimized.full.mimeType,
-      );
+      ));
       uploadedPaths.push(paths.storagePath);
-      const mediumUrl = await this.uploadBuffer(
+      const mediumUrl = await measureProductStage('storageUpload', async () => this.uploadBuffer(
         bucket,
         paths.mediumPath,
         optimized.medium.buffer,
         optimized.medium.mimeType,
-      );
+      ));
       uploadedPaths.push(paths.mediumPath);
-      const thumbnailUrl = await this.uploadBuffer(
+      const thumbnailUrl = await measureProductStage('storageUpload', async () => this.uploadBuffer(
         bucket,
         paths.thumbnailPath,
         optimized.thumbnail.buffer,
         optimized.thumbnail.mimeType,
-      );
+      ));
       uploadedPaths.push(paths.thumbnailPath);
       await Promise.all([
         this.registerImageVariant(
@@ -1140,7 +1141,7 @@ export class SupabaseStorageService {
         objectKeys,
       });
       try {
-        const optimized = await this.imageOptimizer.optimize(input.file);
+        const optimized = await measureProductStage('imageProcessing', async () => this.imageOptimizer.optimize(input.file));
         return { optimized, reservation };
       } catch (error) {
         if (reservation) await this.quotas?.release(reservation.id);

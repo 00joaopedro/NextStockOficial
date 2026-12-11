@@ -1,3 +1,4 @@
+import { getRequestHeader } from '../common/http-types';
 import {
   CallHandler,
   ExecutionContext,
@@ -35,7 +36,7 @@ export class BillingAccessInterceptor implements NestInterceptor {
     const user = request.user as AuthenticatedUser | undefined;
     if (!user) return next.handle();
 
-    const result = await this.entitlement.forUser(user);
+    const result = await this.entitlement.forUser(user, new Date(), getRequestHeader(request, 'x-nextstock-branch-id'));
     if (!result.allowed) {
       throw new HttpException(
         {

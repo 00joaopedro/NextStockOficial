@@ -43,7 +43,7 @@ export class BillingEntitlementService {
     return entitlement;
   }
 
-  async forUser(user?: AuthenticatedUser, now = new Date()) {
+  async forUser(user?: AuthenticatedUser, now = new Date(), selectedBranchId?: string) {
     if (!user) return this.denied('NO_AUTHENTICATED_TENANT', null);
     if (canAccessDev(user)) {
       return {
@@ -55,6 +55,21 @@ export class BillingEntitlementService {
     }
     const tenantId = user.tenantId ?? user.primaryTenantId;
     if (!tenantId) return this.denied('NO_SUBSCRIPTION', null);
+    // Explicit tenant binding prevents a test account from exempting other businesses.
+    if (process.env.PRODUCT_DIAGNOSTIC_TENANT_ID === tenantId &&
+        process.env.PRODUCT_DIAGNOSTICS_ENABLED === 'true') {
+      const account = await this.prisma.userProfile.findUnique({
+        where: { id: user.id }, select: { email: true },
+      });
+      const membership = account?.email.toLowerCase() === '0oficialbills@gmail.com'
+        ? await this.prisma.tenantMember.findFirst({
+          where: { userProfileId: user.id, tenantId, role: 'Admin',
+            ...(selectedBranchId ? { branchId: selectedBranchId } : {}), branch: { isActive: true } },
+          select: { id: true },
+        }) : null;
+      if (membership) return { allowed: true, reason: 'PRODUCT_DIAGNOSTIC_ACCESS',
+        redirectTo: '/perfil.html', subscription: null };
+    }
     return this.forTenantAccess(tenantId, now);
   }
 
