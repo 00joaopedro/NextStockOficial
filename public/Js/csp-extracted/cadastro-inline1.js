@@ -18,6 +18,20 @@
     const btnOkConsulta = document.getElementById("btnOkConsulta");
     const btnFecharModal = document.getElementById("btnFecharModal");
 
+    const diagnosticEntries = [];
+    let diagnosticOperation = null;
+    const diagnosticButton = document.createElement('button');
+    diagnosticButton.type = 'button';
+    diagnosticButton.className = 'btn';
+    diagnosticButton.textContent = 'Baixar diagnóstico do cadastro';
+    diagnosticButton.hidden = true;
+    document.getElementById('operacaoAlerta')?.after(diagnosticButton);
+    diagnosticButton.addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify({ version: 1, entries: diagnosticEntries }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'diagnostico-cadastro.json'; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
     let imagensSelecionadas = [];
     let produtoSelecionadoConsulta = null;
     let produtoEmEdicaoId = null;
@@ -70,14 +84,28 @@
       mostrarAlertaOperacao("loading", textoCarregamento);
 
       try {
+        diagnosticOperation = diagnosticButton.hidden ? null : {
+          operation: textoCarregamento.startsWith('Atualizando') ? 'update' : 'create',
+          startedAt: new Date().toISOString(), started: performance.now(), requests: [],
+          imageCount: imagensSelecionadas.filter(i => i.arquivo).length,
+        };
         const resultado = await operacao();
+        if (diagnosticOperation) diagnosticOperation.outcome = "success";
         mostrarAlertaOperacao("success", resultado?.mensagem || mensagemSucesso);
         return resultado;
       } catch (error) {
+        if (diagnosticOperation) diagnosticOperation.outcome = "failed";
         const mensagem = error?.message || "Nao foi possivel concluir a operacao.";
         mostrarAlertaOperacao("error", mensagem);
         return null;
       } finally {
+        if (diagnosticOperation) {
+          diagnosticOperation.totalMs = Math.round(performance.now() - diagnosticOperation.started);
+          delete diagnosticOperation.started;
+          diagnosticEntries.push(diagnosticOperation);
+          if (diagnosticEntries.length > 30) diagnosticEntries.shift();
+          diagnosticOperation = null;
+        }
         definirOperacaoEmAndamento(false);
       }
     }
@@ -163,6 +191,7 @@
         }
 
         const user = profile.user || profile;
+
         usuarioSuperAdmin = isSuperAdminUser(user) || usuarioSuperAdmin;
         sessaoAutenticada = true;
         sessaoValidadaEm = Date.now();
@@ -444,13 +473,22 @@
         ...(branch?.id ? { "x-nextstock-branch-id": branch.id } : {}),
         ...(options.headers || {})
       };
+      const diagnosticStarted = performance.now();
       const response = await fetch(`/api${url}`, {
         credentials: "include",
         headers,
         ...options
       });
 
+      if (url === '/auth/profile') diagnosticButton.hidden = response.headers.get('x-product-diagnostic') !== 'enabled';
       const data = await response.json().catch(() => ({}));
+      if (diagnosticOperation) diagnosticOperation.requests.push({
+        stage: url === '/auth/profile' ? 'profile' : url === '/system/context' ? 'context' : url.includes('/images/upload') ? 'image-upload' : 'product',
+        method: options.method || 'GET', status: response.status,
+        durationMs: Math.round(performance.now() - diagnosticStarted),
+        requestId: response.headers.get('x-request-id'),
+        serverTiming: response.headers.get('server-timing'),
+      });
       usuarioSuperAdmin = isSuperAdminUser(data.user || data) || usuarioSuperAdmin;
 
       if (!response.ok) {

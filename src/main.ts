@@ -1,3 +1,4 @@
+import { productTrace, productDiagnosticAllowed, ProductTrace } from './observability/product-diagnostic';
 import 'dotenv/config';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
@@ -94,8 +95,24 @@ async function bootstrap() {
       reply.header('X-Request-Id', requestId);
       (request as typeof request & { requestId?: string }).requestId =
         requestId;
-      done();
+      if (process.env.PRODUCT_DIAGNOSTICS_ENABLED === 'true') {
+        const trace = { started: performance.now(), stages: {} };
+        (request as any).productDiagnosticTrace = trace;
+        productTrace.run(trace, done);
+      } else done();
     });
+  app.getHttpAdapter().getInstance().addHook('onSend', (request, reply, payload, done) => {
+    const trace = (request as any).productDiagnosticTrace as ProductTrace | undefined;
+    if (trace && productDiagnosticAllowed((request as any).user)) {
+      const total = performance.now() - trace.started;
+      const stages = { ...trace.stages, total };
+      reply.header('Server-Timing', Object.entries(stages).map(([name, ms]) => `${name};dur=${ms.toFixed(1)}`).join(', '));
+      reply.header('Cache-Control', 'no-store');
+      console.log(JSON.stringify({ event: 'product.diagnostic', requestId: (request as any).requestId,
+        status: reply.statusCode, stages }));
+    }
+    done(null, payload);
+  });
 
   app.enableCors({
     origin(origin, callback) {

@@ -1,3 +1,4 @@
+import { productDiagnosticAllowed } from '../observability/product-diagnostic';
 import {
   Body,
   Controller,
@@ -790,6 +791,7 @@ export class AuthController {
     @Res({ passthrough: true }) reply?: CompatibleReply,
   ) {
     reply?.header('Cache-Control', 'no-store');
+    reply?.header('X-Product-Diagnostic', productDiagnosticAllowed(req.user) ? 'enabled' : 'disabled');
     return this.authService.getProfile(req.user);
   }
 

@@ -260,6 +260,8 @@ const schema = Joi.object({
     .min(250)
     .max(5000)
     .default(2000),
+  PRODUCT_DIAGNOSTICS_ENABLED: Joi.boolean().truthy('true').falsy('false').default(false),
+  PRODUCT_DIAGNOSTIC_TENANT_ID: Joi.string().uuid().optional(),
   IMAGE_PROCESSING_CONCURRENCY: Joi.number().integer().min(1).max(4).default(1),
   IMAGE_PROCESSING_MAX_QUEUE: Joi.number().integer().min(1).max(100).default(4),
   IMAGE_PROCESSING_QUEUE_TIMEOUT_MS: Joi.number()

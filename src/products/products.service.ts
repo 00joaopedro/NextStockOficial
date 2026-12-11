@@ -1,3 +1,4 @@
+import { measureProductStage } from '../observability/product-diagnostic';
 import { createHash } from 'node:crypto';
 import {
   BadRequestException,
@@ -508,21 +509,21 @@ export class ProductsService {
     selectedBranchId?: string,
     devContextMode?: string,
   ) {
-    const tenant = await this.requireWritableTenant(
+    const tenant = await measureProductStage('context', async () => this.requireWritableTenant(
       user,
       selectedBranchId,
       devContextMode,
-    );
+    ));
 
     try {
-      const product = await this.prisma.product.create({
+      const product = await measureProductStage('write', async () => this.prisma.product.create({
         data: {
           tenantId: tenant.id,
           branchId: tenant.branchId,
           ...this.buildCreateData(dto),
         },
         include: { images: true },
-      });
+      }));
       void this.recordProductUsage(user, tenant, 'product_create', {
         dbWriteCount: 1,
         metadata: { productId: product.id },
@@ -593,19 +594,19 @@ export class ProductsService {
     selectedBranchId?: string,
     devContextMode?: string,
   ) {
-    const tenant = await this.requireWritableTenant(
+    const tenant = await measureProductStage('context', async () => this.requireWritableTenant(
       user,
       selectedBranchId,
       devContextMode,
-    );
+    ));
     await this.assertTenantProduct(tenant.id, tenant.branchId, id);
 
     try {
-      const product = await this.prisma.product.update({
+      const product = await measureProductStage('write', async () => this.prisma.product.update({
         where: { id, tenantId: tenant.id, branchId: tenant.branchId },
         data: await this.buildUpdateData(tenant.id, tenant.branchId, id, dto),
         include: { images: { orderBy: { createdAt: 'desc' } } },
-      });
+      }));
       void this.recordProductUsage(user, tenant, 'product_update', {
         dbWriteCount: 1,
         metadata: { productId: product.id },
@@ -623,11 +624,11 @@ export class ProductsService {
     selectedBranchId?: string,
     devContextMode?: string,
   ) {
-    const tenant = await this.requireWritableTenant(
+    const tenant = await measureProductStage('context', async () => this.requireWritableTenant(
       user,
       selectedBranchId,
       devContextMode,
-    );
+    ));
     await this.assertTenantProduct(tenant.id, tenant.branchId, id);
 
     await this.prisma.product.delete({
@@ -648,11 +649,11 @@ export class ProductsService {
     selectedBranchId?: string,
     devContextMode?: string,
   ) {
-    const tenant = await this.requireWritableTenant(
+    const tenant = await measureProductStage('context', async () => this.requireWritableTenant(
       user,
       selectedBranchId,
       devContextMode,
-    );
+    ));
     await this.assertTenantProduct(tenant.id, tenant.branchId, id);
 
     const existingCount = await this.prisma.productImage.count({
@@ -703,11 +704,11 @@ export class ProductsService {
       throw new BadRequestException('Product image storage is not configured.');
     }
 
-    const tenant = await this.requireWritableTenant(
+    const tenant = await measureProductStage('context', async () => this.requireWritableTenant(
       user,
       selectedBranchId,
       devContextMode,
-    );
+    ));
     await this.assertTenantProduct(tenant.id, tenant.branchId, id);
 
     const existingCount = await this.prisma.productImage.count({
@@ -718,13 +719,13 @@ export class ProductsService {
       throw new BadRequestException('A product can have at most 3 images.');
     }
 
-    const uploaded = await this.storage.uploadProductImage({
+    const uploaded = await measureProductStage('storage', async () => this.storage!.uploadProductImage({
       tenantId: tenant.id,
       branchId: tenant.branchId,
       productId: id,
       ownerProfileId: user?.id,
       file,
-    });
+    }));
 
     try {
       const image = await this.prisma.productImage.create({
@@ -756,11 +757,11 @@ export class ProductsService {
     selectedBranchId?: string,
     devContextMode?: string,
   ) {
-    const tenant = await this.requireWritableTenant(
+    const tenant = await measureProductStage('context', async () => this.requireWritableTenant(
       user,
       selectedBranchId,
       devContextMode,
-    );
+    ));
     await this.assertTenantProduct(tenant.id, tenant.branchId, id);
 
     const image = await this.prisma.productImage.findFirst({
