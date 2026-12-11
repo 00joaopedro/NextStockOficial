@@ -791,7 +791,10 @@ export class AuthController {
     @Res({ passthrough: true }) reply?: CompatibleReply,
   ) {
     reply?.header('Cache-Control', 'no-store');
-    reply?.header('X-Product-Diagnostic', productDiagnosticAllowed(req.user) ? 'enabled' : 'disabled');
+    reply?.header(
+      'X-Product-Diagnostic',
+      productDiagnosticAllowed(req.user) ? 'enabled' : 'disabled',
+    );
     return this.authService.getProfile(req.user);
   }
 
