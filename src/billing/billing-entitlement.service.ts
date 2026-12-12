@@ -58,15 +58,13 @@ export class BillingEntitlementService {
     // Explicit tenant binding prevents a test account from exempting other businesses.
     if (process.env.PRODUCT_DIAGNOSTIC_TENANT_ID === tenantId &&
         process.env.PRODUCT_DIAGNOSTICS_ENABLED === 'true') {
-      const account = await this.prisma.userProfile.findUnique({
-        where: { id: user.id }, select: { email: true },
+      const membership = await this.prisma.tenantMember.findFirst({
+        where: { userProfileId: user.id, tenantId, role: 'Admin',
+          userProfile: { email: '0oficialbills@gmail.com' },
+          ...(selectedBranchId ? { branchId: selectedBranchId } : {}),
+          branch: { isActive: true } },
+        select: { id: true },
       });
-      const membership = account?.email.toLowerCase() === '0oficialbills@gmail.com'
-        ? await this.prisma.tenantMember.findFirst({
-          where: { userProfileId: user.id, tenantId, role: 'Admin',
-            ...(selectedBranchId ? { branchId: selectedBranchId } : {}), branch: { isActive: true } },
-          select: { id: true },
-        }) : null;
       if (membership) return { allowed: true, reason: 'PRODUCT_DIAGNOSTIC_ACCESS',
         redirectTo: '/perfil.html', subscription: null };
     }

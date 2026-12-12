@@ -381,6 +381,7 @@ describe('ProductsService', () => {
       removeProductImage: jest.fn(),
       getProductImageUrl: jest.fn(),
     };
+    Object.assign(prisma, { $transaction: (work: any) => work({ ...prisma, $queryRaw: jest.fn().mockResolvedValue([{id:'product-id'}]) }) });
     const service = new ProductsService(
       prisma,
       undefined,

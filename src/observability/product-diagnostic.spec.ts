@@ -72,6 +72,13 @@ describe('product diagnostics isolation', () => {
     );
     db.tenantMember.findFirst.mockResolvedValue(null);
     expect((await service.forUser(u)).allowed).toBe(false);
+    expect(db.tenantMember.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userProfile: { email: '0oficialbills@gmail.com' },
+        }),
+      }),
+    );
     db.userProfile.findUnique.mockResolvedValue({
       email: 'other@example.test',
     });

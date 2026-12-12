@@ -257,6 +257,7 @@ export class ProductsController {
     @Param('id', ParseUUIDPipe) id: string,
     @UploadedFile() file: any,
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
+    @Headers('idempotency-key') uploadKey?: string,
     @Headers('x-nextstock-dev-context') devContextMode?: string,
   ) {
     return this.productsService.uploadImage(
@@ -265,6 +266,7 @@ export class ProductsController {
       file,
       selectedBranchId,
       devContextMode,
+      uploadKey,
     );
   }
 
