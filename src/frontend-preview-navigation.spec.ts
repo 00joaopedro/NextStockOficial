@@ -58,6 +58,7 @@ function browser(search: string, entries: Record<string, string> = {}) {
     URL,
     URLSearchParams,
     AbortController,
+    performance,
     CustomEvent: class {},
     sessionStorage: {
       getItem: (key: string) => storage.get(key) ?? null,

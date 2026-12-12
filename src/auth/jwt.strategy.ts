@@ -309,27 +309,27 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
 
     let profile = isLocalToken
-      ? await this.prisma.userProfile.findUnique({
+      ? await measureProductStage('profileLookup', async () => this.prisma.userProfile.findUnique({
           where: { id: userId },
           select: profileSelect,
-        })
-      : await this.prisma.userProfile.findFirst({
+        }))
+      : await measureProductStage('profileLookup', async () => this.prisma.userProfile.findFirst({
           where: { supabaseUserId: userId },
           select: profileSelect,
-        });
+        }));
 
     if (!profile) {
-      profile = await this.prisma.userProfile.findFirst({
+      profile = await measureProductStage('profileLookup', async () => this.prisma.userProfile.findFirst({
         where: { id: userId },
         select: profileSelect,
-      });
+      }));
     }
 
     if (!profile && email && !isLocalToken) {
-      profile = await this.prisma.userProfile.findFirst({
+      profile = await measureProductStage('profileLookup', async () => this.prisma.userProfile.findFirst({
         where: { email },
         select: profileSelect,
-      });
+      }));
     }
 
     if (!profile) {
@@ -352,10 +352,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     if (isGoogleToken) {
-      const identity = await this.prisma.authIdentity.findFirst({
+      const identity = await measureProductStage('identityLookup', async () => this.prisma.authIdentity.findFirst({
         where: { userProfileId: profile.id, provider: 'GOOGLE' },
         select: { status: true, disabledAt: true },
-      });
+      }));
       if (
         !identity ||
         identity.status !== 'active' ||

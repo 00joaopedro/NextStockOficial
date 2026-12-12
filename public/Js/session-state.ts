@@ -202,12 +202,20 @@ const originalNextStockFetch = window.fetch.bind(window);
 // Keep the browser deadline above the server's 3-10s range so network
 // latency and delivery of the server response do not become a synthetic 503.
 const SESSION_REFRESH_TIMEOUT_MS = 11000;
+const SESSION_REFRESH_REUSE_MS = 30000;
+let nextStockRefreshValidUntil = 0;
 let nextStockRefreshPromise: Promise<Response | null> | null = null;
 
-async function refreshNextStockSession(): Promise<Response | null> {
+async function refreshNextStockSession(force = false): Promise<Response | null> {
+  if (!force && Date.now() < nextStockRefreshValidUntil) {
+    window.dispatchEvent(new CustomEvent('nextstock:session-refresh-timing', {detail:{durationMs:0,status:204,reused:true}}));
+    return new Response(null, {status:204});
+  }
   if (nextStockRefreshPromise) return nextStockRefreshPromise;
 
   nextStockRefreshPromise = (async () => {
+    const started = performance.now();
+    let status = 0;
     const controller = new AbortController();
     const timeoutId = window.setTimeout(
       () => controller.abort(),
@@ -220,6 +228,8 @@ async function refreshNextStockSession(): Promise<Response | null> {
         headers: { Accept: 'application/json' },
         signal: controller.signal,
       });
+      status = response.status;
+      nextStockRefreshValidUntil = response.ok ? Date.now() + SESSION_REFRESH_REUSE_MS : 0;
       if (response.status === 401 && !isNextStockDemoMode()) {
         clearNextStockSessionState();
         if (!window.location.pathname.toLowerCase().endsWith('/index.html')) {
@@ -228,9 +238,11 @@ async function refreshNextStockSession(): Promise<Response | null> {
       }
       return response;
     } catch {
+      nextStockRefreshValidUntil = 0;
       return null;
     } finally {
       window.clearTimeout(timeoutId);
+      window.dispatchEvent(new CustomEvent('nextstock:session-refresh-timing', {detail:{durationMs:Math.round(performance.now()-started),status,reused:false}}));
     }
   })();
 
@@ -252,6 +264,7 @@ window.fetch = async (...args: Parameters<typeof fetch>) => {
   const method = String(init?.method || (request instanceof Request ? request.method : 'GET')).toUpperCase();
 
   const pathname = new URL(url, window.location.origin).pathname;
+  if (pathname.startsWith('/api/auth/') && method !== 'GET') nextStockRefreshValidUntil = 0;
 
   if (
     isNextStockDemoMode() &&
@@ -278,14 +291,18 @@ window.fetch = async (...args: Parameters<typeof fetch>) => {
     !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
     !isNextStockAuthenticationMutation(pathname);
 
-  // Refresh before mutations so an expired local JWT never reaches a form
-  // handler as a recoverable 401. The mutation itself is never replayed.
+  // Product/image sequences may reuse a recent successful renewal. Every
+  // mutation still passes backend authentication; mutations are never replayed.
+  // Other business flows keep their existing per-mutation renewal behavior.
   if (isApiMutation) {
-    await refreshNextStockSession();
+    const productSequence = pathname === '/api/products' || pathname.startsWith('/api/products/');
+    await refreshNextStockSession(!productSequence);
   }
 
   const publicPreview = isNextStockDemoMode();
   const response = await originalNextStockFetch(...args);
+
+  if (response.status === 401) nextStockRefreshValidUntil = 0;
 
   // A local JWT can expire while the revocable session remains active. Refresh
   // only safe idempotent reads, then retry the original request once.
@@ -298,7 +315,7 @@ window.fetch = async (...args: Parameters<typeof fetch>) => {
     !pathname.startsWith('/api/auth/login') &&
     !pathname.startsWith('/api/auth/register')
   ) {
-    const refresh = await refreshNextStockSession();
+    const refresh = await refreshNextStockSession(true);
     if (refresh?.ok) return originalNextStockFetch(...args);
     if (!refresh || refresh.status >= 500) {
       return new Response(

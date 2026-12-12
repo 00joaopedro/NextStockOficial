@@ -5,6 +5,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Headers,
   Param,
   ParseUUIDPipe,
@@ -88,6 +89,7 @@ export class ProductsController {
   }
 
   @Get(':id')
+  @Header('Cache-Control', 'no-store')
   @UseGuards(OptionalJwtAuthGuard)
   findOne(
     @Req() req: Request,
