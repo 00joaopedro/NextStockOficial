@@ -82,8 +82,13 @@ function isNextStockProductionMode() {
 function getNextStockPublicPreviewContext() {
     if (!isNextStockDemoMode())
         return null;
-    const selected = sessionStorage.getItem('nextstockSelectedSystemType') ||
-        sessionStorage.getItem('nextstockSystemType');
+    const params = new URLSearchParams(window.location.search);
+    const requestedType = params.get('systemType');
+    const explicitPreview = ['preview', 'visualizacao'].includes(params.get('mode') || '');
+    const selected = explicitPreview && (requestedType === 'padrao' || requestedType === 'petshop')
+        ? requestedType
+        : sessionStorage.getItem('nextstockSelectedSystemType') ||
+            sessionStorage.getItem('nextstockSystemType');
     const systemType = selected === 'petshop' ? 'petshop' : 'padrao';
     return {
         systemMode: 'PREVIEW',
@@ -144,27 +149,46 @@ Object.assign(window, {
     showNextStockPreviewBlocked,
 });
 const originalNextStockFetch = window.fetch.bind(window);
-const SESSION_REFRESH_TIMEOUT_MS = 5000;
+const SESSION_REFRESH_TIMEOUT_MS = 11000;
+const SESSION_REFRESH_REUSE_MS = 30000;
+let nextStockRefreshValidUntil = 0;
 let nextStockRefreshPromise = null;
-async function refreshNextStockSession() {
+async function refreshNextStockSession(force = false) {
+    if (!force && Date.now() < nextStockRefreshValidUntil) {
+        window.dispatchEvent(new CustomEvent('nextstock:session-refresh-timing', { detail: { durationMs: 0, status: 204, reused: true } }));
+        return new Response(null, { status: 204 });
+    }
     if (nextStockRefreshPromise)
         return nextStockRefreshPromise;
     nextStockRefreshPromise = (async () => {
+        const started = performance.now();
+        let status = 0;
         const controller = new AbortController();
         const timeoutId = window.setTimeout(() => controller.abort(), SESSION_REFRESH_TIMEOUT_MS);
         try {
-            return await originalNextStockFetch('/api/auth/session/refresh', {
+            const response = await originalNextStockFetch('/api/auth/session/refresh', {
                 method: 'POST',
                 credentials: 'include',
                 headers: { Accept: 'application/json' },
                 signal: controller.signal,
             });
+            status = response.status;
+            nextStockRefreshValidUntil = response.ok ? Date.now() + SESSION_REFRESH_REUSE_MS : 0;
+            if (response.status === 401 && !isNextStockDemoMode()) {
+                clearNextStockSessionState();
+                if (!window.location.pathname.toLowerCase().endsWith('/index.html')) {
+                    window.location.href = '/index.html?auth_error=session_expired';
+                }
+            }
+            return response;
         }
         catch {
+            nextStockRefreshValidUntil = 0;
             return null;
         }
         finally {
             window.clearTimeout(timeoutId);
+            window.dispatchEvent(new CustomEvent('nextstock:session-refresh-timing', { detail: { durationMs: Math.round(performance.now() - started), status, reused: false } }));
         }
     })();
     try {
@@ -184,6 +208,8 @@ window.fetch = async (...args) => {
             : request.url;
     const method = String(init?.method || (request instanceof Request ? request.method : 'GET')).toUpperCase();
     const pathname = new URL(url, window.location.origin).pathname;
+    if (pathname.startsWith('/api/auth/') && method !== 'GET')
+        nextStockRefreshValidUntil = 0;
     if (isNextStockDemoMode() &&
         pathname.startsWith('/api/') &&
         !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
@@ -201,20 +227,22 @@ window.fetch = async (...args) => {
     const isApiMutation = pathname.startsWith('/api/') &&
         !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
         !isNextStockAuthenticationMutation(pathname);
-    // Refresh before mutations so an expired local JWT never reaches a form
-    // handler as a recoverable 401. The mutation itself is never replayed.
     if (isApiMutation) {
-        await refreshNextStockSession();
+        const productSequence = pathname === '/api/products' || pathname.startsWith('/api/products/');
+        await refreshNextStockSession(!productSequence);
     }
+    const publicPreview = isNextStockDemoMode();
     const response = await originalNextStockFetch(...args);
-    // Renew the revocable local session only for idempotent reads.
-    if (response.status === 401 &&
+    if (response.status === 401)
+        nextStockRefreshValidUntil = 0;
+    if (!publicPreview && !isNextStockDemoMode() &&
+        response.status === 401 &&
         ['GET', 'HEAD'].includes(method) &&
         pathname.startsWith('/api/') &&
         pathname !== '/api/auth/session/refresh' &&
         !pathname.startsWith('/api/auth/login') &&
         !pathname.startsWith('/api/auth/register')) {
-        const refresh = await refreshNextStockSession();
+        const refresh = await refreshNextStockSession(true);
         if (refresh?.ok)
             return originalNextStockFetch(...args);
         if (!refresh || refresh.status >= 500) {
@@ -228,7 +256,8 @@ window.fetch = async (...args) => {
             });
         }
     }
-    if (response.status === 402 &&
+    if (!publicPreview && !isNextStockDemoMode() &&
+        response.status === 402 &&
         !window.location.pathname.toLowerCase().endsWith('/perfil.html')) {
         const body = (await response
             .clone()

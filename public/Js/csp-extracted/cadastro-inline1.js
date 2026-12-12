@@ -32,6 +32,13 @@
       const a = document.createElement('a'); a.href = url; a.download = 'diagnostico-cadastro.json'; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
+    window.addEventListener('nextstock:session-refresh-timing', event => {
+      const detail = event.detail;
+      if (diagnosticOperation && detail && Number.isFinite(detail.durationMs)) diagnosticOperation.requests.push({
+        stage: 'session-refresh', durationMs: detail.durationMs,
+        status: Number.isInteger(detail.status) ? detail.status : 0, reused: detail.reused === true
+      });
+    });
     let imagensSelecionadas = [];
     let produtoSelecionadoConsulta = null;
     let produtoEmEdicaoId = null;
@@ -46,6 +53,7 @@
     let consultaAbortController = null;
     let consultaDebounceTimer = null;
     let consultaRequisicao = 0;
+    let consultaDetalheRequisicao = 0;
     let produtosConsultaCarregadosEm = 0;
     let selectedBranch = lerSelectedBranch();
     let systemTypeAtual = sessionStorage.getItem("nextstockSelectedSystemType") ||
@@ -465,6 +473,7 @@
     }
 
     function fecharModalConsulta() {
+      consultaDetalheRequisicao++;
       consultaModal.classList.remove("active");
     }
 
@@ -656,15 +665,29 @@
       resultList.replaceChildren(fragment);
     }
 
-    function confirmarConsultaProduto() {
-      if (produtoSelecionadoConsulta === null) {
-        alert("Selecione um produto da lista.");
-        return;
+    async function confirmarConsultaProduto() {
+      if (produtoSelecionadoConsulta === null || operacaoEmAndamento) return;
+      const resumo = produtosConsulta[produtoSelecionadoConsulta];
+      if (!resumo?.id) return;
+      const requisicao = ++consultaDetalheRequisicao;
+      const branch = (lerSelectedBranch() || selectedBranch)?.id;
+      const textoOriginal = btnOkConsulta.textContent;
+      btnOkConsulta.disabled = true;
+      btnOkConsulta.textContent = 'Carregando...';
+      try {
+        const data = await apiFetch(`/products/${encodeURIComponent(resumo.id)}`, { cache: 'no-store' });
+        if (requisicao !== consultaDetalheRequisicao ||
+            produtosConsulta[produtoSelecionadoConsulta]?.id !== resumo.id ||
+            (lerSelectedBranch() || selectedBranch)?.id !== branch) return;
+        if (!data.product || data.product.id !== resumo.id) throw new Error("Não foi possível carregar todos os dados do produto.");
+        preencherFormulario(data.product);
+        fecharModalConsulta();
+      } catch (error) {
+        if (requisicao === consultaDetalheRequisicao) mostrarAlertaOperacao('error', error.message || 'Falha ao consultar produto. Tente novamente.');
+      } finally {
+        btnOkConsulta.disabled = false;
+        btnOkConsulta.textContent = textoOriginal;
       }
-
-      const produto = produtosConsulta[produtoSelecionadoConsulta];
-      preencherFormulario(produto);
-      fecharModalConsulta();
     }
 
     async function cadastrarProduto() {
@@ -813,30 +836,30 @@
 
     imageList.addEventListener("click", async function (event) {
       const target = event.target;
-
-      if (!(target instanceof HTMLElement)) return;
-      if (!target.classList.contains("remove-image-btn")) return;
-
+      if (!(target instanceof HTMLElement) || !target.classList.contains("remove-image-btn") || operacaoEmAndamento) return;
       const index = Number(target.dataset.index);
-      if (Number.isNaN(index)) return;
-
+      if (!Number.isInteger(index) || index < 0) return;
       const imagem = imagensSelecionadas[index];
-
-      if (imagem?.id && produtoEmEdicaoId) {
-        await validarSessaoReal()
-          .then(() => {
-            if (alteracaoBloqueadaEmVisualizacao()) {
-              throw new Error(mensagemModoVisualizacao);
-            }
-            return apiFetch(`/products/${produtoEmEdicaoId}/images/${imagem.id}`, {
-              method: "DELETE"
-            });
-          })
-          .catch((error) => alert(error.message));
+      if (!imagem) return;
+      definirOperacaoEmAndamento(true);
+      target.disabled = true;
+      const productId = produtoEmEdicaoId;
+      try {
+        if (imagem.id && productId) {
+          exigirAlteracaoPermitida();
+          await apiFetch(`/products/${productId}/images/${imagem.id}`, { method: 'DELETE' });
+        }
+        // Remove by identity, not an index that can change while awaiting the API.
+        if (produtoEmEdicaoId === productId) {
+          imagensSelecionadas = imagensSelecionadas.filter(item => item !== imagem);
+          renderizarListaImagens();
+        }
+      } catch (error) {
+        mostrarAlertaOperacao('error', error.message || 'Não foi possível excluir a imagem.');
+      } finally {
+        definirOperacaoEmAndamento(false);
+        target.disabled = false;
       }
-
-      imagensSelecionadas.splice(index, 1);
-      renderizarListaImagens();
     });
 
     btnConsultar.addEventListener("click", abrirModalConsulta);
