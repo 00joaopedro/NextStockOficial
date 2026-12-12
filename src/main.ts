@@ -1,3 +1,4 @@
+import { productRequestReads } from './tenancy/product-request-reads';
 import { productTrace, productDiagnosticAllowed, ProductTrace } from './observability/product-diagnostic';
 import 'dotenv/config';
 import 'reflect-metadata';
@@ -95,14 +96,20 @@ async function bootstrap() {
       reply.header('X-Request-Id', requestId);
       (request as typeof request & { requestId?: string }).requestId =
         requestId;
-      if (process.env.PRODUCT_DIAGNOSTICS_ENABLED === 'true') {
-        const trace = { started: performance.now(), stages: {} };
-        (request as any).productDiagnosticTrace = trace;
-        productTrace.run(trace, done);
-      } else done();
+      const continueRequest = () => {
+        if (process.env.PRODUCT_DIAGNOSTICS_ENABLED === 'true') {
+          const trace = { started: performance.now(), stages: {} };
+          (request as any).productDiagnosticTrace = trace;
+          productTrace.run(trace, done);
+        } else done();
+      };
+      if (/^\/api\/products(?:\/|\?|$)/.test(request.url)) {
+        productRequestReads.run(new WeakMap(), continueRequest);
+      } else continueRequest();
     });
   app.getHttpAdapter().getInstance().addHook('onSend', (request, reply, payload, done) => {
     const trace = (request as any).productDiagnosticTrace as ProductTrace | undefined;
+    if (trace) trace.finished = true;
     if (trace && productDiagnosticAllowed((request as any).user)) {
       const total = performance.now() - trace.started;
       const stages = { ...trace.stages, total };

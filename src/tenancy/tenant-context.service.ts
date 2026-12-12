@@ -1,3 +1,4 @@
+import { readOnceInProductRequest } from './product-request-reads';
 import { measureProductStage } from '../observability/product-diagnostic';
 import {
   BadRequestException,
@@ -60,20 +61,28 @@ export class TenantContextService {
     }
 
     const branch = branchId
-      ? await measureProductStage('branchLookup', async () => this.prisma.branch.findFirst({
-          where: { id: branchId, isActive: true },
-          select: {
-            id: true,
-            tenantId: true,
-            tenant: {
-              select: {
-                id: true,
-                systemType: true,
-                mode: true,
-              },
-            },
-          },
-        }))
+      ? await readOnceInProductRequest(
+          this,
+          user,
+          JSON.stringify(['branch', branchId]),
+          () =>
+            measureProductStage('branchLookup', async () =>
+              this.prisma.branch.findFirst({
+                where: { id: branchId, isActive: true },
+                select: {
+                  id: true,
+                  tenantId: true,
+                  tenant: {
+                    select: {
+                      id: true,
+                      systemType: true,
+                      mode: true,
+                    },
+                  },
+                },
+              }),
+            ),
+        )
       : null;
 
     if (branchId && !branch) {
@@ -85,10 +94,10 @@ export class TenantContextService {
     let contextKind: TenantContext['contextKind'] = 'normal';
 
     if (devAccess && branch) {
-      const workspace = await this.devWorkspaces.getWorkspaceForBranch(
+      const workspace = (await this.devWorkspaces.getWorkspaceForBranch(
         user.id,
         branch.id,
-      );
+      )) as { tenantId: string; tenant: { systemType: SystemType } } | null;
 
       if (workspace) {
         if (
@@ -125,26 +134,34 @@ export class TenantContextService {
 
     const liveMembership = devAccess
       ? null
-      : await measureProductStage('membershipLookup', async () => this.prisma.tenantMember.findFirst({
-          where: {
-            userProfileId: user.id,
-            tenantId,
-            ...(branch ? { branchId: branch.id } : {}),
-          },
-          select: {
-            id: true,
-            role: true,
-            tenantId: true,
-            branchId: true,
-            branch: {
-              select: {
-                id: true,
-                tenantId: true,
-                isActive: true,
-              },
-            },
-          },
-        }));
+      : await readOnceInProductRequest(
+          this,
+          user,
+          JSON.stringify(['membership', user.id, tenantId, branch?.id ?? null]),
+          () =>
+            measureProductStage('membershipLookup', async () =>
+              this.prisma.tenantMember.findFirst({
+                where: {
+                  userProfileId: user.id,
+                  tenantId,
+                  ...(branch ? { branchId: branch.id } : {}),
+                },
+                select: {
+                  id: true,
+                  role: true,
+                  tenantId: true,
+                  branchId: true,
+                  branch: {
+                    select: {
+                      id: true,
+                      tenantId: true,
+                      isActive: true,
+                    },
+                  },
+                },
+              }),
+            ),
+        );
 
     if (!devAccess && !liveMembership) {
       throw new ForbiddenException(

@@ -1,8 +1,12 @@
 import { CallHandler, ExecutionContext, Injectable } from '@nestjs/common';
 import { Observable, tap } from 'rxjs';
-import { TenantContextService } from '../tenancy/tenant-context.service';
+import { productTrace } from '../observability/product-diagnostic';
+import {
+  TenantContext,
+  TenantContextService,
+} from '../tenancy/tenant-context.service';
 import { PerformanceCacheService } from './performance-cache.service';
-import { getRequestHeader } from '../common/http-types';
+import { Request, getRequestHeader } from '../common/http-types';
 
 @Injectable()
 export class CacheInvalidationInterceptor {
@@ -12,18 +16,24 @@ export class CacheInvalidationInterceptor {
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const request = context.switchToHttp().getRequest();
+    const request = context
+      .switchToHttp()
+      .getRequest<Request & { tenantContext?: TenantContext }>();
     if (['GET', 'HEAD', 'OPTIONS'].includes(request.method))
       return next.handle();
 
     return next.handle().pipe(
       tap(() => {
-        void this.invalidate(request);
+        productTrace.exit(() => {
+          void this.invalidate(request);
+        });
       }),
     );
   }
 
-  private async invalidate(request: any) {
+  private async invalidate(
+    request: Request & { tenantContext?: TenantContext },
+  ) {
     try {
       const existing = request.tenantContext;
       const resolved =

@@ -481,7 +481,7 @@
       const branch = lerSelectedBranch() || selectedBranch;
       const isMultipart = options.body instanceof FormData;
       const headers = {
-        ...(isMultipart ? {} : { "Content-Type": "application/json" }),
+        ...(!isMultipart && typeof options.body === "string" && options.body.length > 0 ? { "Content-Type": "application/json" } : {}),
         ...(branch?.id ? { "x-nextstock-branch-id": branch.id } : {}),
         ...(options.headers || {})
       };
@@ -494,8 +494,8 @@
 
       if (url === '/auth/profile') diagnosticButton.hidden = response.headers.get('x-product-diagnostic') !== 'enabled';
       const data = await response.json().catch(() => ({}));
-      if (diagnosticOperation) diagnosticOperation.requests.push({
-        stage: url === '/auth/profile' ? 'profile' : url === '/system/context' ? 'context' : url.includes('/images/upload') ? 'image-upload' : 'product',
+      const diagnosticRequest = {
+        stage: url === '/auth/profile' ? 'profile' : url === '/system/context' ? 'context' : url.includes('/images/upload') ? 'image-upload' : options.method === 'DELETE' && url.includes('/images/') ? 'image-delete' : options.method === 'DELETE' ? 'product-delete' : 'product',
         method: options.method || 'GET', status: response.status,
         durationMs: Math.round(performance.now() - diagnosticStarted),
         requestId: response.headers.get('x-request-id'),
@@ -509,7 +509,14 @@
           const e = entries[entries.length - 1];
           return e ? { durationMs: Math.round(e.duration), requestToFirstByteMs: Math.round(e.responseStart - e.requestStart), transferMs: Math.round(e.responseEnd - e.responseStart), transferBytes: e.transferSize } : null;
         })(),
-      });
+      };
+      if (diagnosticOperation) diagnosticOperation.requests.push(diagnosticRequest);
+      else if (!diagnosticButton.hidden && url.startsWith('/products')) {
+        diagnosticEntries.push({operation: options.method === 'DELETE' ? 'delete' : 'consult',
+          startedAt: new Date(Date.now() - diagnosticRequest.durationMs).toISOString(),
+          totalMs: diagnosticRequest.durationMs, outcome: response.ok ? 'success' : 'failed', requests:[diagnosticRequest]});
+        if (diagnosticEntries.length > 30) diagnosticEntries.shift();
+      }
       usuarioSuperAdmin = isSuperAdminUser(data.user || data) || usuarioSuperAdmin;
 
       if (!response.ok) {

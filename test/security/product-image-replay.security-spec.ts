@@ -1,3 +1,7 @@
+import { productRequestReads } from '../../src/tenancy/product-request-reads';
+import { TenantContextService } from '../../src/tenancy/tenant-context.service';
+import { DevWorkspaceService } from '../../src/tenancy/dev-workspace.service';
+import { PrismaService } from '../../src/prisma/prisma.service';
 import { randomUUID } from 'crypto';
 import { PrismaClient, Role } from '@prisma/client';
 import { ProductsService } from '../../src/products/products.service';
@@ -89,6 +93,65 @@ suite('product image replay and slot concurrency', () => {
       await db!.productImage.count({ where: { productId: f.product.id } }),
     ).toBe(3);
     expect(f.storage.removeProductImage).toHaveBeenCalled();
+  });
+  it('deletes each selected image and its storage variants without touching other slots or tenants', async () => {
+    const f = await fixture(),
+      other = await fixture();
+    const images = await Promise.all([
+      f.upload(randomUUID()),
+      f.upload(randomUUID()),
+      f.upload(randomUUID()),
+    ]);
+    await expect(
+      f.service.removeImage(
+        other.user,
+        f.product.id,
+        images[0].image.id,
+        other.branch.id,
+      ),
+    ).rejects.toThrow();
+    expect(
+      await db!.productImage.count({ where: { productId: f.product.id } }),
+    ).toBe(3);
+    for (let index = 0; index < images.length; index++) {
+      await f.service.removeImage(
+        f.user,
+        f.product.id,
+        images[index].image.id,
+        f.branch.id,
+      );
+      expect(
+        await db!.productImage.count({ where: { productId: f.product.id } }),
+      ).toBe(2 - index);
+    }
+    expect(f.storage.removeProductImage).toHaveBeenCalledTimes(3);
+  });
+  it('keeps live tenant checks after the product request scope ends', async () => {
+    const f = await fixture(),
+      other = await fixture();
+    const contexts = new TenantContextService(
+      db as unknown as PrismaService,
+      {} as DevWorkspaceService,
+    );
+    await productRequestReads.run(new WeakMap(), async () => {
+      await contexts.resolve(f.user, {
+        writable: true,
+        selectedBranchId: f.branch.id,
+      });
+      await contexts.resolve(f.user, {
+        writable: true,
+        selectedBranchId: f.branch.id,
+      });
+      await expect(
+        contexts.resolve(f.user, { selectedBranchId: other.branch.id }),
+      ).rejects.toThrow();
+    });
+    await db!.tenantMember.deleteMany({ where: { userProfileId: f.user.id } });
+    await productRequestReads.run(new WeakMap(), async () => {
+      await expect(
+        contexts.resolve(f.user, { selectedBranchId: f.branch.id }),
+      ).rejects.toThrow();
+    });
   });
   it('does not replay an image for another tenant', async () => {
     const f = await fixture(),
