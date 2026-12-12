@@ -44,6 +44,7 @@ describe('BillingController', () => {
       payments as any,
       tenantContext as any,
       {} as any,
+      {} as any,
     );
     const request = {
       user: { email: 'admin@example.com', role: Role.Admin },
@@ -84,6 +85,7 @@ describe('BillingController', () => {
       {} as any,
       payments as any,
       tenantContext as any,
+      {} as any,
       {} as any,
     );
     const request = {
@@ -132,6 +134,7 @@ describe('BillingController', () => {
       {} as any,
       tenantContext as any,
       serverUsage as any,
+      {} as any,
     );
 
     await expect(

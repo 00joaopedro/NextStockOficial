@@ -1,3 +1,4 @@
+import { BillingEntitlementService } from '../../src/billing/billing-entitlement.service';
 import { CanActivate, INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
@@ -437,6 +438,7 @@ databaseSuite('RC-005 billing checkout idempotency on PostgreSQL 16', () => {
         { provide: ReconciliationService, useValue: {} },
         { provide: TenantContextService, useValue: {} },
         { provide: ServerUsageService, useValue: {} },
+        { provide: BillingEntitlementService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)

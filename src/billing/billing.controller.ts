@@ -1,8 +1,10 @@
+import { BillingEntitlementService } from './billing-entitlement.service';
 import {
   Body,
   Controller,
   ForbiddenException,
   Get,
+  Header,
   Headers,
   Param,
   ParseUUIDPipe,
@@ -55,6 +57,7 @@ export class BillingController {
     private readonly payments: PaymentsService,
     private readonly tenantContext: TenantContextService,
     private readonly serverUsage: ServerUsageService,
+    private readonly access: BillingEntitlementService,
   ) {}
 
   @Get('plans')
@@ -63,6 +66,7 @@ export class BillingController {
   }
 
   @Get('subscription')
+  @Header('Cache-Control', 'no-store')
   async subscription(
     @Req() req: Request,
     @Headers('x-nextstock-branch-id') branchId?: string,
@@ -72,9 +76,26 @@ export class BillingController {
       selectedBranchId: branchId,
       allowDevSupport: devContext?.toLowerCase() === 'support',
     });
+    // The menu consumes entitlement.allowed. Use the same effective policy as
+    // protected requests, scoped to the resolved tenant/branch, while retaining
+    // the actual subscription and financial entitlement for billing screens.
+    const [subscription, effectiveAccess] = await Promise.all([
+      this.subscriptions.getForTenant(context.tenantId),
+      this.access.forUser(
+        { ...req.user!, tenantId: context.tenantId },
+        new Date(),
+        context.branchId ?? branchId,
+      ),
+    ]);
     return {
       ok: true,
-      ...(await this.subscriptions.getForTenant(context.tenantId)),
+      ...subscription,
+      financialEntitlement: subscription.entitlement,
+      entitlement: {
+        allowed: effectiveAccess.allowed,
+        reason: effectiveAccess.reason,
+        redirectTo: effectiveAccess.redirectTo,
+      },
     };
   }
 
