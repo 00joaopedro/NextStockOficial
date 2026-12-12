@@ -61,7 +61,7 @@ describe('Product image upload frontend flow', () => {
     expect(html).toContain('agora - sessaoValidadaEm < 30000');
     expect(html).toContain('consultaAbortController?.abort()');
     expect(html).toContain('setTimeout(async () =>');
-    expect(html).toContain('for (const imagem of imagensParaUpload)');
+    expect(html).toContain('for (const [index, imagem] of imagensParaUpload.entries())');
     expect(html).toContain('formData.append("file", imagem.arquivo, imagem.nome)');
     expect(html).not.toContain('Promise.all(imagensParaUpload.map');
   });

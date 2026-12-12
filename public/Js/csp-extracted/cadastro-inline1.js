@@ -35,6 +35,7 @@
     let imagensSelecionadas = [];
     let produtoSelecionadoConsulta = null;
     let produtoEmEdicaoId = null;
+    let produtoSalvoSnapshot = null;
     let produtosConsulta = [];
     let modoSistema = "pendente";
     let usuarioSuperAdmin = sessionStorage.getItem("nextstockIsSuperAdmin") === "true";
@@ -90,8 +91,8 @@
           imageCount: imagensSelecionadas.filter(i => i.arquivo).length,
         };
         const resultado = await operacao();
-        if (diagnosticOperation) diagnosticOperation.outcome = "success";
-        mostrarAlertaOperacao("success", resultado?.mensagem || mensagemSucesso);
+        if (diagnosticOperation) diagnosticOperation.outcome = resultado?.partial ? "partial" : "success";
+        mostrarAlertaOperacao(resultado?.partial ? "warning" : "success", resultado?.mensagem || mensagemSucesso);
         return resultado;
       } catch (error) {
         if (diagnosticOperation) diagnosticOperation.outcome = "failed";
@@ -214,7 +215,7 @@
         // /api/system/context must not discard a valid JWT/profile and prevent
         // product registration; the API remains the authority for permissions.
         try {
-          await carregarContextoSistema();
+          void carregarContextoSistema().catch(() => undefined);
         } catch (error) {
           console.warn("Falha ao carregar contexto do sistema; continuando com o perfil autenticado.", error);
         }
@@ -432,6 +433,7 @@
       renderizarListaImagens();
 
       produtoEmEdicaoId = produto.id;
+      produtoSalvoSnapshot = obterDadosFormulario();
     }
 
     function limparFormularioCompleto() {
@@ -439,6 +441,7 @@
       imagensSelecionadas = [];
       renderizarListaImagens();
       produtoEmEdicaoId = null;
+      produtoSalvoSnapshot = null;
       produtoSelecionadoConsulta = null;
       imgInput.value = "";
       pesquisaProdutoInput.value = "";
@@ -476,8 +479,8 @@
       const diagnosticStarted = performance.now();
       const response = await fetch(`/api${url}`, {
         credentials: "include",
-        headers,
-        ...options
+        ...options,
+        headers
       });
 
       if (url === '/auth/profile') diagnosticButton.hidden = response.headers.get('x-product-diagnostic') !== 'enabled';
@@ -488,6 +491,15 @@
         durationMs: Math.round(performance.now() - diagnosticStarted),
         requestId: response.headers.get('x-request-id'),
         serverTiming: response.headers.get('server-timing'),
+        errorCode: response.ok ? null : (/^[A-Z0-9_]{1,64}$/.test(data.code || '') ? data.code : `HTTP_${response.status}`),
+        selectedBytes: isMultipart ? options.body.get('file')?.size : undefined,
+        existingImageCount: Number.isInteger(data.existingImageCount) ? data.existingImageCount : undefined,
+        responseBytes: response.headers.get('content-length'),
+        resource: (() => {
+          const entries = performance.getEntriesByName(response.url).filter(e => e.entryType === 'resource');
+          const e = entries[entries.length - 1];
+          return e ? { durationMs: Math.round(e.duration), requestToFirstByteMs: Math.round(e.responseStart - e.requestStart), transferMs: Math.round(e.responseEnd - e.responseStart), transferBytes: e.transferSize } : null;
+        })(),
       });
       usuarioSuperAdmin = isSuperAdminUser(data.user || data) || usuarioSuperAdmin;
 
@@ -560,23 +572,27 @@
 
     async function enviarImagensProduto(productId, somenteNovas = false) {
       const imagensParaUpload = imagensSelecionadas
-        .filter((imagem) => imagem.arquivo && (!somenteNovas || !imagem.id))
+        .filter((imagem) => imagem.arquivo && !imagem.id)
         .slice(0, 3);
 
       if (imagensParaUpload.length === 0) return { total: 0, falhas: [] };
 
       const falhas = [];
 
-      for (const imagem of imagensParaUpload) {
+      for (const [index, imagem] of imagensParaUpload.entries()) {
+        mostrarAlertaOperacao("loading", `Produto salvo. Enviando imagem ${index + 1} de ${imagensParaUpload.length}...`);
+        imagem.uploadKey ||= crypto.randomUUID();
         const formData = new FormData();
         formData.append("file", imagem.arquivo, imagem.nome);
 
         try {
           const resultado = await apiFetch(`/products/${productId}/images/upload`, {
             method: "POST",
-            body: formData
+            body: formData,
+            headers: { "Idempotency-Key": imagem.uploadKey }
           });
-          if (resultado?.image?.id) imagem.id = resultado.image.id;
+          if (!resultado?.image?.id) throw new Error("O servidor não confirmou a imagem. Tente novamente.");
+          imagem.id = resultado.image.id;
         } catch (error) {
           falhas.push({
             nome: imagem.nome,
@@ -652,13 +668,14 @@
     }
 
     async function cadastrarProduto() {
+      if (produtoEmEdicaoId) return atualizarProduto();
       await executarAlteracao("Cadastrando produto...", async () => {
         const dados = obterDadosFormulario();
         if (!validarObrigatorios(dados)) {
           throw new Error("Preencha os campos obrigatórios.");
         }
 
-        await validarSessaoReal();
+        if (!sessaoAutenticada || !selectedBranch?.id) await validarSessaoReal();
         exigirAlteracaoPermitida();
 
         const data = await apiFetch("/products", {
@@ -666,18 +683,31 @@
           body: JSON.stringify(montarPayloadProduto(dados))
         });
 
+        produtoEmEdicaoId = data.product.id;
+        produtoSalvoSnapshot = { ...dados };
+        let partial = false;
         let mensagem = "Produto cadastrado com sucesso.";
         if (imagensSelecionadas.length > 0) {
           const resultadoUpload = await enviarImagensProduto(data.product.id);
 
           if (resultadoUpload.falhas.length > 0) {
+            partial = true;
             mensagem = `Produto cadastrado com sucesso, mas ${resultadoUpload.falhas.length} imagem(ns) falharam no upload.`;
           }
         }
 
-        limparFormularioCompleto();
-        return { mensagem };
+        if (!partial) limparFormularioCompleto();
+        return { mensagem: partial ? mensagem + " Clique em Atualizar para reenviar as imagens pendentes." : mensagem, partial };
       }, "Produto cadastrado com sucesso.");
+    }
+
+    function camposProdutoAlterados(dados) {
+      // A successful save/consultation is the baseline. Never resend unchanged
+      // stock just to retry images: sales can have changed it in the meantime.
+      if (!produtoSalvoSnapshot) throw new Error("Consulte o produto novamente antes de atualizar.");
+      return Object.fromEntries(Object.entries(dados).filter(([campo, valor]) =>
+        valor !== produtoSalvoSnapshot[campo]
+      ));
     }
 
     async function atualizarProduto() {
@@ -691,20 +721,24 @@
           throw new Error("Preencha os campos obrigatórios.");
         }
 
-        await validarSessaoReal();
+        if (!sessaoAutenticada || !selectedBranch?.id) await validarSessaoReal();
         exigirAlteracaoPermitida();
 
-        await apiFetch(`/products/${produtoEmEdicaoId}`, {
-          method: "PATCH",
-          body: JSON.stringify(montarPayloadProduto(dados))
-        });
+        const alteracoes = camposProdutoAlterados(dados);
+        if (Object.keys(alteracoes).length > 0) {
+          await apiFetch(`/products/${produtoEmEdicaoId}`, {
+            method: "PATCH",
+            body: JSON.stringify(montarPayloadProduto(alteracoes))
+          });
+          produtoSalvoSnapshot = { ...dados };
+        }
 
         const resultadoUpload = await enviarImagensProduto(produtoEmEdicaoId, true);
 
         const mensagem = resultadoUpload.falhas.length > 0
           ? `Produto atualizado com sucesso, mas ${resultadoUpload.falhas.length} imagem(ns) falharam no upload.`
           : "Produto atualizado com sucesso.";
-        return { mensagem };
+        return { mensagem, partial: resultadoUpload.falhas.length > 0 };
       }, "Produto atualizado com sucesso.");
     }
 
@@ -718,7 +752,7 @@
       if (!confirmar) return;
 
       await executarAlteracao("Excluindo produto...", async () => {
-        await validarSessaoReal();
+        if (!sessaoAutenticada || !selectedBranch?.id) await validarSessaoReal();
         exigirAlteracaoPermitida();
 
         await apiFetch(`/products/${produtoEmEdicaoId}`, {
@@ -840,7 +874,6 @@
       definirMensagemResultado("Modo visualizacao: consultas demonstrativas e alteracoes bloqueadas.");
     } else {
       inicializarContextoAutenticado()
-        .then(() => buscarProdutos())
         .catch((error) => console.warn(error.message));
     }
     aplicarSanitizacaoNosInputs();

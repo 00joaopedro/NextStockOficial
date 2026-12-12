@@ -809,27 +809,24 @@ export class SupabaseStorageService {
     const uploadedPaths: string[] = [];
 
     try {
-      const fileUrl = await measureProductStage('storageUpload', async () => this.uploadBuffer(
-        bucket,
-        paths.storagePath,
-        optimized.full.buffer,
-        optimized.full.mimeType,
+      const variants = [
+        [paths.storagePath, optimized.full],
+        [paths.mediumPath, optimized.medium],
+        [paths.thumbnailPath, optimized.thumbnail],
+      ] as const;
+      // All uploads settle before cleanup: a late success must not leave an orphan.
+      const results = await measureProductStage('storageUpload', () => Promise.allSettled(
+        variants.map(async ([path, variant]) => {
+          const url = await this.uploadBuffer(bucket, path, variant.buffer, variant.mimeType);
+          uploadedPaths.push(path);
+          return url;
+        }),
       ));
-      uploadedPaths.push(paths.storagePath);
-      const mediumUrl = await measureProductStage('storageUpload', async () => this.uploadBuffer(
-        bucket,
-        paths.mediumPath,
-        optimized.medium.buffer,
-        optimized.medium.mimeType,
-      ));
-      uploadedPaths.push(paths.mediumPath);
-      const thumbnailUrl = await measureProductStage('storageUpload', async () => this.uploadBuffer(
-        bucket,
-        paths.thumbnailPath,
-        optimized.thumbnail.buffer,
-        optimized.thumbnail.mimeType,
-      ));
-      uploadedPaths.push(paths.thumbnailPath);
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure?.status === 'rejected') throw failure.reason;
+      const [fileUrl, mediumUrl, thumbnailUrl] = results.map(result =>
+        result.status === 'fulfilled' ? result.value : null,
+      );
       await Promise.all([
         this.registerImageVariant(
           input,

@@ -1983,6 +1983,8 @@ model ExpenseFile {
 }
 
 model ProductImage {
+  uploadKey String? @map("upload_key") @db.Uuid
+  uploadHash String? @map("upload_hash") @db.VarChar(64)
   id            String   @id @default(uuid()) @db.Uuid
   productId     String   @map("product_id") @db.Uuid
   product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -2001,6 +2003,7 @@ model ProductImage {
   thumbnailSize Int?     @map("thumbnail_size")
   createdAt     DateTime @default(now()) @map("created_at")
 
+  @@unique([productId, uploadKey])
   @@index([productId])
   @@index([productId, createdAt])
   @@map("product_images")

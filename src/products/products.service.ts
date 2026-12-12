@@ -699,6 +699,7 @@ export class ProductsService {
     file: UploadFile,
     selectedBranchId?: string,
     devContextMode?: string,
+    uploadKey?: string,
   ) {
     if (!this.storage) {
       throw new BadRequestException('Product image storage is not configured.');
@@ -711,12 +712,23 @@ export class ProductsService {
     ));
     await this.assertTenantProduct(tenant.id, tenant.branchId, id);
 
+    if (uploadKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uploadKey))
+      throw new BadRequestException({ code: 'INVALID_UPLOAD_KEY', message: 'Identificador de envio inválido.' });
+    if (!file?.buffer?.length) throw new BadRequestException({code:'IMAGE_FILE_REQUIRED',message:'Envie uma imagem válida.'});
+    const uploadHash = uploadKey ? createHash('sha256').update(file.buffer).digest('hex') : null;
+    const replay = uploadKey ? await this.prisma.productImage.findUnique({
+      where: { productId_uploadKey: { productId: id, uploadKey } },
+    }) : null;
+    if (replay) {
+      if (replay.uploadHash !== uploadHash) throw new BadRequestException({ code: 'UPLOAD_KEY_CONFLICT', message: 'Identificador já utilizado para outra imagem.' });
+      return { ok: true, image: replay };
+    }
     const existingCount = await this.prisma.productImage.count({
       where: { productId: id },
     });
 
     if (existingCount >= 3) {
-      throw new BadRequestException('A product can have at most 3 images.');
+      throw new BadRequestException({ code: 'PRODUCT_IMAGE_LIMIT', existingImageCount: existingCount, message: 'O produto já possui três imagens. Remova uma antes de enviar outra.' });
     }
 
     const uploaded = await measureProductStage('storage', async () => this.storage!.uploadProductImage({
@@ -728,16 +740,27 @@ export class ProductsService {
     }));
 
     try {
-      const image = await this.prisma.productImage.create({
-        data: {
-          productId: id,
-          ...uploaded,
-        },
-      });
-      await this.recordProductUsage(user, tenant, 'product_image_upload', {
+      const saved = await this.prisma.$transaction(async (tx) => {
+        // Only persistence is locked; Storage/CPU work stays outside the transaction.
+        const locked = await tx.$queryRaw<Array<{id: string}>>(Prisma.sql`SELECT id FROM products WHERE id = ${id}::uuid AND tenant_id = ${tenant.id}::uuid AND branch_id = ${tenant.branchId}::uuid FOR UPDATE`);
+        if (!locked.length) throw new NotFoundException('Product not found.');
+        if (uploadKey) {
+          const previous = await tx.productImage.findUnique({ where: { productId_uploadKey: { productId: id, uploadKey } } });
+          if (previous) {
+            if (previous.uploadHash !== uploadHash) throw new BadRequestException({code:'UPLOAD_KEY_CONFLICT',message:'Identificador já utilizado.'});
+            return { image: previous, replayed: true };
+          }
+        }
+        const count = await tx.productImage.count({where:{productId:id}});
+        if (count >= 3) throw new BadRequestException({code:'PRODUCT_IMAGE_LIMIT',existingImageCount:count,message:'O produto já possui três imagens.'});
+        return { image: await tx.productImage.create({data:{productId:id,...uploaded,uploadKey,uploadHash}}), replayed:false };
+      }, { timeout: 20000 });
+      const image = saved.image;
+      if (saved.replayed) await this.storage.removeProductImage(uploaded.storagePath, uploaded.mediumPath, uploaded.thumbnailPath);
+      void this.recordProductUsage(user, tenant, 'product_image_upload', {
         dbWriteCount: 1,
         metadata: { productId: id, imageId: image.id },
-      });
+      }).catch(() => undefined);
 
       return { ok: true, image };
     } catch (error) {
