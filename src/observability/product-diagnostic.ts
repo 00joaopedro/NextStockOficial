@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-export type ProductTrace = { started: number; stages: Record<string, number> };
+export type ProductTrace = {
+  started: number;
+  stages: Record<string, number>;
+  finished?: boolean;
+};
 export const productTrace = new AsyncLocalStorage<ProductTrace>();
 export async function measureProductStage<T>(
   name: string,
@@ -12,8 +16,9 @@ export async function measureProductStage<T>(
   try {
     return await work();
   } finally {
-    trace.stages[name] =
-      (trace.stages[name] || 0) + performance.now() - started;
+    if (!trace.finished)
+      trace.stages[name] =
+        (trace.stages[name] || 0) + performance.now() - started;
   }
 }
 export function productDiagnosticAllowed(

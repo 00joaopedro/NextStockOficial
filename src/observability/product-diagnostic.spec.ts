@@ -38,6 +38,19 @@ describe('product diagnostics isolation', () => {
     expect(Object.keys(b.stages)).toEqual(['context']);
     expect(JSON.stringify(b)).not.toContain('private');
   });
+  it('ignores background work and stages finishing after the response', async () => {
+    const trace = { started: 0, stages: {}, finished: false };
+    await productTrace.run(trace, async () => {
+      await productTrace.exit(() =>
+        measureProductStage('background', () => Promise.resolve()),
+      );
+      await measureProductStage('late', () => {
+        trace.finished = true;
+        return Promise.resolve();
+      });
+    });
+    expect(trace.stages).toEqual({});
+  });
   it('requires stored email and a live admin membership for billing exemption', async () => {
     process.env.PRODUCT_DIAGNOSTICS_ENABLED = 'true';
     process.env.PRODUCT_DIAGNOSTIC_TENANT_ID = 'a';

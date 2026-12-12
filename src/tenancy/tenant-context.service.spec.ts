@@ -1,3 +1,4 @@
+import { productRequestReads } from './product-request-reads';
 import { ForbiddenException } from '@nestjs/common';
 import { Role, SystemMode, SystemType } from '@prisma/client';
 import { TenantContextService } from './tenant-context.service';
@@ -31,56 +32,72 @@ function prismaMock() {
       }),
     },
     branch: {
-      findFirst: jest.fn().mockImplementation(({ where }: any) =>
-        Promise.resolve(
-          where.id === 'branch-a'
-            ? {
-                id: 'branch-a',
-                tenantId: 'tenant-a',
-                tenant: {
-                  id: 'tenant-a',
-                  systemType: SystemType.padrao,
-                  mode: SystemMode.padrao,
-                },
-              }
-            : {
-                id: 'branch-b',
-                tenantId: 'tenant-b',
-                tenant: {
-                  id: 'tenant-b',
-                  systemType: SystemType.petshop,
-                  mode: SystemMode.petshop,
-                },
-              },
+      findFirst: jest
+        .fn()
+        .mockImplementation(
+          ({
+            where,
+          }: {
+            where: { id?: string; tenantId?: string; branchId?: string };
+          }) =>
+            Promise.resolve(
+              where.id === 'branch-a'
+                ? {
+                    id: 'branch-a',
+                    tenantId: 'tenant-a',
+                    tenant: {
+                      id: 'tenant-a',
+                      systemType: SystemType.padrao,
+                      mode: SystemMode.padrao,
+                    },
+                  }
+                : {
+                    id: 'branch-b',
+                    tenantId: 'tenant-b',
+                    tenant: {
+                      id: 'tenant-b',
+                      systemType: SystemType.petshop,
+                      mode: SystemMode.petshop,
+                    },
+                  },
+            ),
         ),
-      ),
     },
     tenantMember: {
-      findFirst: jest.fn().mockImplementation(({ where }: any) =>
-        Promise.resolve(
-          where.tenantId === 'tenant-a' && (!where.branchId || where.branchId === 'branch-a')
-            ? {
-                id: 'member-a',
-                role: Role.Admin,
-                tenantId: 'tenant-a',
-                branchId: 'branch-a',
-                branch: {
-                  id: 'branch-a',
-                  tenantId: 'tenant-a',
-                  isActive: true,
-                },
-              }
-            : null,
+      findFirst: jest
+        .fn()
+        .mockImplementation(
+          ({
+            where,
+          }: {
+            where: { id?: string; tenantId?: string; branchId?: string };
+          }) =>
+            Promise.resolve(
+              where.tenantId === 'tenant-a' &&
+                (!where.branchId || where.branchId === 'branch-a')
+                ? {
+                    id: 'member-a',
+                    role: Role.Admin,
+                    tenantId: 'tenant-a',
+                    branchId: 'branch-a',
+                    branch: {
+                      id: 'branch-a',
+                      tenantId: 'tenant-a',
+                      isActive: true,
+                    },
+                  }
+                : null,
+            ),
         ),
-      ),
     },
   };
 }
 
 function devWorkspacesMock(workspaceBranchId?: string) {
   return {
-    getWorkspaceForBranch: jest.fn().mockImplementation((_userId: string, branchId: string) =>
-      {
+    getWorkspaceForBranch: jest
+      .fn()
+      .mockImplementation((_userId: string, branchId: string) => {
         const tenantId = branchId === 'branch-b' ? 'tenant-b' : 'tenant-a';
         const systemType =
           branchId === 'branch-b' ? SystemType.petshop : SystemType.padrao;
@@ -89,26 +106,25 @@ function devWorkspacesMock(workspaceBranchId?: string) {
 
         return Promise.resolve(
           workspaceBranchId && branchId === workspaceBranchId
-          ? {
-              id: 'workspace-1',
-              systemType,
-              tenantId,
-              branchId: workspaceBranchId,
-              tenant: {
-                id: tenantId,
+            ? {
+                id: 'workspace-1',
                 systemType,
-                mode,
-              },
-              branch: {
-                id: workspaceBranchId,
                 tenantId,
-                isActive: true,
-              },
-            }
-          : null,
+                branchId: workspaceBranchId,
+                tenant: {
+                  id: tenantId,
+                  systemType,
+                  mode,
+                },
+                branch: {
+                  id: workspaceBranchId,
+                  tenantId,
+                  isActive: true,
+                },
+              }
+            : null,
         );
-      },
-    ),
+      }),
   };
 }
 
@@ -118,11 +134,70 @@ describe('TenantContextService', () => {
     process.env.DEV_SUPER_ADMIN_USER_IDS = '';
   });
 
+  it('reuses reads but rechecks stricter permissions and reads revoked membership next request', async () => {
+    const prisma = prismaMock();
+    const service = new TenantContextService(
+      prisma as any,
+      devWorkspacesMock() as any,
+    );
+    const principal = user();
+    await productRequestReads.run(new WeakMap(), async () => {
+      await service.resolve(principal);
+      await service.resolve(principal, { writable: true });
+      await expect(
+        service.resolve(principal, { allowedRoles: [Role.Vendedor] }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.resolve(principal, { expectedSystemType: SystemType.petshop }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.resolve(principal, { selectedBranchId: 'branch-b' }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+    expect(prisma.branch.findFirst).toHaveBeenCalledTimes(2);
+    expect(prisma.tenantMember.findFirst).toHaveBeenCalledTimes(2);
+    prisma.tenantMember.findFirst.mockResolvedValue(null);
+    await productRequestReads.run(new WeakMap(), async () => {
+      await expect(service.resolve(principal)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+  });
+  it('blocks preview writes after a read in the same request', async () => {
+    const prisma = prismaMock();
+    prisma.branch.findFirst.mockResolvedValue({
+      id: 'branch-a',
+      tenantId: 'tenant-a',
+      tenant: {
+        id: 'tenant-a',
+        systemType: SystemType.padrao,
+        mode: SystemMode.visualizacao,
+      },
+    });
+    const service = new TenantContextService(
+      prisma as any,
+      devWorkspacesMock() as any,
+    );
+    const principal = user();
+    await productRequestReads.run(new WeakMap(), async () => {
+      await service.resolve(principal);
+      await expect(
+        service.resolve(principal, { writable: true }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+    expect(prisma.branch.findFirst).toHaveBeenCalledTimes(1);
+  });
   it('bloqueia branch de outro tenant para usuario comum', async () => {
-    const service = new TenantContextService(prismaMock() as any, devWorkspacesMock() as any);
+    const service = new TenantContextService(
+      prismaMock() as any,
+      devWorkspacesMock() as any,
+    );
 
     await expect(
-      service.resolve(user(), { selectedBranchId: 'branch-b', requireBranch: true }),
+      service.resolve(user(), {
+        selectedBranchId: 'branch-b',
+        requireBranch: true,
+      }),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
@@ -137,15 +212,21 @@ describe('TenantContextService', () => {
         mode: SystemMode.visualizacao,
       },
     });
-    const service = new TenantContextService(prisma as any, devWorkspacesMock() as any);
-
-    await expect(service.resolve(user(), { writable: true })).rejects.toBeInstanceOf(
-      ForbiddenException,
+    const service = new TenantContextService(
+      prisma as any,
+      devWorkspacesMock() as any,
     );
+
+    await expect(
+      service.resolve(user(), { writable: true }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('superAdmin comum nao recebe acesso cross-tenant', async () => {
-    const service = new TenantContextService(prismaMock() as any, devWorkspacesMock() as any);
+    const service = new TenantContextService(
+      prismaMock() as any,
+      devWorkspacesMock() as any,
+    );
 
     await expect(
       service.resolve(
@@ -223,7 +304,11 @@ describe('TenantContextService', () => {
           primaryTenantId: null,
           branchId: null,
         }),
-        { selectedBranchId: 'branch-b', requireBranch: true, allowDevSupport: true },
+        {
+          selectedBranchId: 'branch-b',
+          requireBranch: true,
+          allowDevSupport: true,
+        },
       ),
     ).resolves.toMatchObject({
       tenantId: 'tenant-b',
@@ -235,10 +320,16 @@ describe('TenantContextService', () => {
   it('membership removida no banco invalida acesso mesmo com token antigo', async () => {
     const prisma = prismaMock();
     prisma.tenantMember.findFirst.mockResolvedValueOnce(null);
-    const service = new TenantContextService(prisma as any, devWorkspacesMock() as any);
+    const service = new TenantContextService(
+      prisma as any,
+      devWorkspacesMock() as any,
+    );
 
     await expect(
-      service.resolve(user(), { selectedBranchId: 'branch-a', requireBranch: true }),
+      service.resolve(user(), {
+        selectedBranchId: 'branch-a',
+        requireBranch: true,
+      }),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
