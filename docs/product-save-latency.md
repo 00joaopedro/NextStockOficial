@@ -25,7 +25,10 @@ aba; não há replay automático de mutações ou promessa de deduplicação por
 
 Sucesso parcial mantém produto/formulário/imagens e permite usar Atualizar (ou
 Cadastrar, que passa a atualizar o produto criado). Somente imagens sem id são
-reenviadas. Substituir uma imagem inválida requer selecionar novo arquivo.
+reenviadas. Retomar imagens sem editar campos não envia PATCH. Se houver edição,
+somente campos diferentes do último salvamento/consulta são enviados; estoque
+inalterado no formulário não sobrescreve vendas concorrentes. Uma alteração
+explícita de quantidade continua sendo uma edição administrativa normal. Substituir uma imagem inválida requer selecionar novo arquivo.
 Dados seguem intactos até confirmação. JSON marca partial e registra código
 seguro/contagem de imagens, bytes e Resource Timing sem URLs nem nomes/conteúdo.
 Os tempos de Storage mudaram para duração da fase paralela: não somar fases

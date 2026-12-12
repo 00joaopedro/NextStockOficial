@@ -35,6 +35,7 @@
     let imagensSelecionadas = [];
     let produtoSelecionadoConsulta = null;
     let produtoEmEdicaoId = null;
+    let produtoSalvoSnapshot = null;
     let produtosConsulta = [];
     let modoSistema = "pendente";
     let usuarioSuperAdmin = sessionStorage.getItem("nextstockIsSuperAdmin") === "true";
@@ -432,6 +433,7 @@
       renderizarListaImagens();
 
       produtoEmEdicaoId = produto.id;
+      produtoSalvoSnapshot = obterDadosFormulario();
     }
 
     function limparFormularioCompleto() {
@@ -439,6 +441,7 @@
       imagensSelecionadas = [];
       renderizarListaImagens();
       produtoEmEdicaoId = null;
+      produtoSalvoSnapshot = null;
       produtoSelecionadoConsulta = null;
       imgInput.value = "";
       pesquisaProdutoInput.value = "";
@@ -681,6 +684,7 @@
         });
 
         produtoEmEdicaoId = data.product.id;
+        produtoSalvoSnapshot = { ...dados };
         let partial = false;
         let mensagem = "Produto cadastrado com sucesso.";
         if (imagensSelecionadas.length > 0) {
@@ -697,6 +701,15 @@
       }, "Produto cadastrado com sucesso.");
     }
 
+    function camposProdutoAlterados(dados) {
+      // A successful save/consultation is the baseline. Never resend unchanged
+      // stock just to retry images: sales can have changed it in the meantime.
+      if (!produtoSalvoSnapshot) throw new Error("Consulte o produto novamente antes de atualizar.");
+      return Object.fromEntries(Object.entries(dados).filter(([campo, valor]) =>
+        valor !== produtoSalvoSnapshot[campo]
+      ));
+    }
+
     async function atualizarProduto() {
       await executarAlteracao("Atualizando produto...", async () => {
         if (!produtoEmEdicaoId) {
@@ -711,10 +724,14 @@
         if (!sessaoAutenticada || !selectedBranch?.id) await validarSessaoReal();
         exigirAlteracaoPermitida();
 
-        await apiFetch(`/products/${produtoEmEdicaoId}`, {
-          method: "PATCH",
-          body: JSON.stringify(montarPayloadProduto(dados))
-        });
+        const alteracoes = camposProdutoAlterados(dados);
+        if (Object.keys(alteracoes).length > 0) {
+          await apiFetch(`/products/${produtoEmEdicaoId}`, {
+            method: "PATCH",
+            body: JSON.stringify(montarPayloadProduto(alteracoes))
+          });
+          produtoSalvoSnapshot = { ...dados };
+        }
 
         const resultadoUpload = await enviarImagensProduto(produtoEmEdicaoId, true);
 
