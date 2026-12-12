@@ -435,10 +435,10 @@ export class ProductsService {
       return { ok: true, mode: SystemMode.visualizacao, product };
     }
 
-    const product = await this.prisma.product.findFirst({
+    const product = await measureProductStage('productLookup', async () => this.prisma.product.findFirst({
       where: { id, tenantId: tenant.id, branchId: tenant.branchId },
       include: { images: { orderBy: { createdAt: 'desc' } } },
-    });
+    }));
 
     if (!product) {
       throw new NotFoundException('Product not found.');
@@ -656,9 +656,9 @@ export class ProductsService {
     ));
     await this.assertTenantProduct(tenant.id, tenant.branchId, id);
 
-    const existingCount = await this.prisma.productImage.count({
+    const existingCount = await measureProductStage('imageCount', async () => this.prisma.productImage.count({
       where: { productId: id },
-    });
+    }));
 
     if (existingCount + dto.images.length > 3) {
       throw new BadRequestException('A product can have at most 3 images.');
@@ -685,10 +685,10 @@ export class ProductsService {
       metadata: { productId: id, imageCount: dto.images.length },
     });
 
-    const product = await this.prisma.product.findFirst({
+    const product = await measureProductStage('productLookup', async () => this.prisma.product.findFirst({
       where: { id, tenantId: tenant.id, branchId: tenant.branchId },
       include: { images: { orderBy: { createdAt: 'desc' } } },
-    });
+    }));
 
     return { ok: true, product: await this.formatProduct(product!) };
   }
@@ -723,9 +723,9 @@ export class ProductsService {
       if (replay.uploadHash !== uploadHash) throw new BadRequestException({ code: 'UPLOAD_KEY_CONFLICT', message: 'Identificador já utilizado para outra imagem.' });
       return { ok: true, image: replay };
     }
-    const existingCount = await this.prisma.productImage.count({
+    const existingCount = await measureProductStage('imageCount', async () => this.prisma.productImage.count({
       where: { productId: id },
-    });
+    }));
 
     if (existingCount >= 3) {
       throw new BadRequestException({ code: 'PRODUCT_IMAGE_LIMIT', existingImageCount: existingCount, message: 'O produto já possui três imagens. Remova uma antes de enviar outra.' });
@@ -740,7 +740,7 @@ export class ProductsService {
     }));
 
     try {
-      const saved = await this.prisma.$transaction(async (tx) => {
+      const saved = await measureProductStage('imageCommit', async () => this.prisma.$transaction(async (tx) => {
         // Only persistence is locked; Storage/CPU work stays outside the transaction.
         const locked = await tx.$queryRaw<Array<{id: string}>>(Prisma.sql`SELECT id FROM products WHERE id = ${id}::uuid AND tenant_id = ${tenant.id}::uuid AND branch_id = ${tenant.branchId}::uuid FOR UPDATE`);
         if (!locked.length) throw new NotFoundException('Product not found.');
@@ -754,7 +754,7 @@ export class ProductsService {
         const count = await tx.productImage.count({where:{productId:id}});
         if (count >= 3) throw new BadRequestException({code:'PRODUCT_IMAGE_LIMIT',existingImageCount:count,message:'O produto já possui três imagens.'});
         return { image: await tx.productImage.create({data:{productId:id,...uploaded,uploadKey,uploadHash}}), replayed:false };
-      }, { timeout: 20000 });
+      }, { timeout: 20000 }));
       const image = saved.image;
       if (saved.replayed) await this.storage.removeProductImage(uploaded.storagePath, uploaded.mediumPath, uploaded.thumbnailPath);
       void this.recordProductUsage(user, tenant, 'product_image_upload', {
@@ -880,10 +880,10 @@ export class ProductsService {
     branchId: string,
     id: string,
   ) {
-    const product = await this.prisma.product.findFirst({
+    const product = await measureProductStage('productLookup', async () => this.prisma.product.findFirst({
       where: { id, tenantId, branchId },
       select: { id: true },
-    });
+    }));
 
     if (!product) {
       throw new NotFoundException('Product not found.');
@@ -1064,11 +1064,17 @@ export class ProductsService {
   }
 
   private async formatProduct(product: ProductWithImages) {
+    const paths = product.images.flatMap(image => [
+      image.mediumPath || image.storagePath,
+      image.thumbnailPath || image.mediumPath || image.storagePath,
+    ]).filter((path): path is string => Boolean(path));
+    const batch = paths.length && this.storage?.getProductImageUrls
+      ? await this.storage.getProductImageUrls([...new Set(paths)]) : null;
     const imageMetadata = await Promise.all(
       product.images.map(async (image) => {
         const renderUrl =
           (this.storage && (image.mediumPath || image.storagePath)
-            ? await this.storage.getProductImageUrl(
+            ? batch ? batch.get(image.mediumPath || image.storagePath!) : await this.storage.getProductImageUrl(
                 image.mediumPath || image.storagePath,
               )
             : null) ||
@@ -1077,7 +1083,7 @@ export class ProductsService {
           null;
         const thumbnailUrl =
           (this.storage && (image.thumbnailPath || image.mediumPath || image.storagePath)
-            ? await this.storage.getProductImageUrl(
+            ? batch ? batch.get(image.thumbnailPath || image.mediumPath || image.storagePath!) : await this.storage.getProductImageUrl(
                 image.thumbnailPath || image.mediumPath || image.storagePath,
               )
             : null) ||

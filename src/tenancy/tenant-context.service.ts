@@ -1,3 +1,4 @@
+import { measureProductStage } from '../observability/product-diagnostic';
 import {
   BadRequestException,
   ForbiddenException,
@@ -59,7 +60,7 @@ export class TenantContextService {
     }
 
     const branch = branchId
-      ? await this.prisma.branch.findFirst({
+      ? await measureProductStage('branchLookup', async () => this.prisma.branch.findFirst({
           where: { id: branchId, isActive: true },
           select: {
             id: true,
@@ -72,7 +73,7 @@ export class TenantContextService {
               },
             },
           },
-        })
+        }))
       : null;
 
     if (branchId && !branch) {
@@ -124,7 +125,7 @@ export class TenantContextService {
 
     const liveMembership = devAccess
       ? null
-      : await this.prisma.tenantMember.findFirst({
+      : await measureProductStage('membershipLookup', async () => this.prisma.tenantMember.findFirst({
           where: {
             userProfileId: user.id,
             tenantId,
@@ -143,7 +144,7 @@ export class TenantContextService {
               },
             },
           },
-        });
+        }));
 
     if (!devAccess && !liveMembership) {
       throw new ForbiddenException(
