@@ -495,8 +495,9 @@
       if (url === '/auth/profile') diagnosticButton.hidden = response.headers.get('x-product-diagnostic') !== 'enabled';
       const data = await response.json().catch(() => ({}));
       const diagnosticRequest = {
-        stage: url === '/auth/profile' ? 'profile' : url === '/system/context' ? 'context' : url.includes('/images/upload') ? 'image-upload' : options.method === 'DELETE' && url.includes('/images/') ? 'image-delete' : options.method === 'DELETE' ? 'product-delete' : 'product',
+        stage: url === '/auth/profile' ? 'profile' : url === '/system/context' ? 'context' : (url.includes('/images/upload') || url.includes('/images/batch')) ? 'image-upload' : options.method === 'DELETE' && url.includes('/images/') ? 'image-delete' : options.method === 'DELETE' ? 'product-delete' : 'product',
         method: options.method || 'GET', status: response.status,
+        ...(url.includes('/images/batch') ? { batchSummary: { confirmed: data.results?.filter(item => item.image?.id).length || 0, failed: data.results?.filter(item => item.error).length || 0 } } : {}),
         durationMs: Math.round(performance.now() - diagnosticStarted),
         requestId: response.headers.get('x-request-id'),
         serverTiming: response.headers.get('server-timing'),
@@ -595,26 +596,21 @@
 
       const falhas = [];
 
-      for (const [index, imagem] of imagensParaUpload.entries()) {
-        mostrarAlertaOperacao("loading", `Produto salvo. Enviando imagem ${index + 1} de ${imagensParaUpload.length}...`);
+      mostrarAlertaOperacao("loading", `Produto salvo. Enviando ${imagensParaUpload.length} imagem(ns)...`);
+      const formData = new FormData();
+      for (const imagem of imagensParaUpload) {
         imagem.uploadKey ||= crypto.randomUUID();
-        const formData = new FormData();
-        formData.append("file", imagem.arquivo, imagem.nome);
-
-        try {
-          const resultado = await apiFetch(`/products/${productId}/images/upload`, {
-            method: "POST",
-            body: formData,
-            headers: { "Idempotency-Key": imagem.uploadKey }
-          });
-          if (!resultado?.image?.id) throw new Error("O servidor não confirmou a imagem. Tente novamente.");
-          imagem.id = resultado.image.id;
-        } catch (error) {
-          falhas.push({
-            nome: imagem.nome,
-            mensagem: error.message || "Falha no upload."
-          });
+        formData.append(imagem.uploadKey, imagem.arquivo, imagem.nome);
+      }
+      try {
+        const resultado = await apiFetch(`/products/${productId}/images/batch`, { method: "POST", body: formData });
+        for (const imagem of imagensParaUpload) {
+          const item = resultado.results?.find(item => item.key === imagem.uploadKey);
+          if (item?.image?.id) imagem.id = item.image.id;
+          else falhas.push({ nome: imagem.nome, mensagem: "Não foi possível salvar esta imagem. Tente novamente." });
         }
+      } catch (error) {
+        for (const imagem of imagensParaUpload) falhas.push({ nome: imagem.nome, mensagem: error.message || "Falha no upload." });
       }
 
       return { total: imagensParaUpload.length, falhas };

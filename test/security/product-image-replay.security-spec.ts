@@ -153,6 +153,138 @@ suite('product image replay and slot concurrency', () => {
       ).rejects.toThrow();
     });
   });
+  it('batches three images, replays retries, blocks key conflicts and other tenants', async () => {
+    const f = await fixture(),
+      other = await fixture();
+    const files = Array.from({ length: 3 }, () => ({
+      key: randomUUID(),
+      file: {
+        buffer: Buffer.from('photo'),
+        size: 5,
+        mimetype: 'image/png',
+        originalname: 'photo.png',
+      },
+    }));
+    const batch = () =>
+      f.service.uploadImageBatch(f.user, f.product.id, files, f.branch.id);
+    const first = await batch();
+    expect(first.results.filter((r) => r.image)).toHaveLength(3);
+    const calls = f.storage.uploadProductImage.mock.calls.length;
+    const retry = await batch();
+    expect(retry.results.map((r) => r.image?.id).sort()).toEqual(
+      first.results.map((r) => r.image?.id).sort(),
+    );
+    expect(f.storage.uploadProductImage).toHaveBeenCalledTimes(calls);
+    const conflict = await f.service.uploadImageBatch(
+      f.user,
+      f.product.id,
+      [
+        {
+          ...files[0],
+          file: { ...files[0].file, buffer: Buffer.from('other') },
+        },
+      ],
+      f.branch.id,
+    );
+    expect(conflict.results[0].error).toBe('UPLOAD_KEY_CONFLICT');
+    await expect(
+      f.service.uploadImageBatch(
+        other.user,
+        f.product.id,
+        files,
+        other.branch.id,
+      ),
+    ).rejects.toThrow();
+  });
+  it('retains successes on partial upload failure and retries only missing keys', async () => {
+    const f = await fixture();
+    const files = Array.from({ length: 3 }, () => ({
+      key: randomUUID(),
+      file: {
+        buffer: Buffer.from('photo'),
+        size: 5,
+        mimetype: 'image/png',
+        originalname: 'photo.png',
+      },
+    }));
+    f.storage.uploadProductImage.mockRejectedValueOnce(
+      new Error('private storage details'),
+    );
+    const result = await f.service.uploadImageBatch(
+      f.user,
+      f.product.id,
+      files,
+      f.branch.id,
+    );
+    expect(result.results.filter((r) => r.image)).toHaveLength(2);
+    expect(result.results.filter((r) => r.error)).toEqual([
+      { key: files[0].key, error: 'IMAGE_UPLOAD_FAILED' },
+    ]);
+    expect(JSON.stringify(result)).not.toContain('private storage');
+    const retry = await f.service.uploadImageBatch(
+      f.user,
+      f.product.id,
+      files,
+      f.branch.id,
+    );
+    expect(retry.results.filter((r) => r.image)).toHaveLength(3);
+    expect(
+      await db!.productImage.count({ where: { productId: f.product.id } }),
+    ).toBe(3);
+  });
+  it('serializes competing batches and individual uploads at the three-image limit', async () => {
+    const f = await fixture();
+    const files = Array.from({ length: 3 }, () => ({
+      key: randomUUID(),
+      file: {
+        buffer: Buffer.from('photo'),
+        size: 5,
+        mimetype: 'image/png',
+        originalname: 'photo.png',
+      },
+    }));
+    await Promise.allSettled([
+      f.service.uploadImageBatch(f.user, f.product.id, files, f.branch.id),
+      f.service.uploadImageBatch(f.user, f.product.id, files, f.branch.id),
+      f.upload(randomUUID()),
+    ]);
+    expect(
+      await db!.productImage.count({ where: { productId: f.product.id } }),
+    ).toBe(3);
+    expect(f.storage.removeProductImage).toHaveBeenCalled();
+  });
+  it('cleans prepared files when the metadata transaction fails', async () => {
+    const f = await fixture();
+    const transaction = jest
+      .spyOn(db!, '$transaction')
+      .mockRejectedValueOnce(new Error('simulated rollback'));
+    try {
+      await expect(
+        f.service.uploadImageBatch(
+          f.user,
+          f.product.id,
+          [
+            {
+              key: randomUUID(),
+              file: {
+                buffer: Buffer.from('photo'),
+                size: 5,
+                mimetype: 'image/png',
+                originalname: 'photo.png',
+              },
+            },
+          ],
+          f.branch.id,
+        ),
+      ).rejects.toThrow('simulated rollback');
+      expect(f.storage.removeProductImage).toHaveBeenCalledTimes(1);
+      expect(
+        await db!.productImage.count({ where: { productId: f.product.id } }),
+      ).toBe(0);
+    } finally {
+      transaction.mockRestore();
+    }
+  });
   it('does not replay an image for another tenant', async () => {
     const f = await fixture(),
       other = await fixture();

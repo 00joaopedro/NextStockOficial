@@ -693,6 +693,71 @@ export class ProductsService {
     return { ok: true, product: await this.formatProduct(product!) };
   }
 
+  async uploadImageBatch(
+    user: AuthenticatedUser | undefined, id: string,
+    files: Array<{ key: string; file: UploadFile }>,
+    selectedBranchId?: string, devContextMode?: string,
+  ) {
+    const tenant = await this.requireWritableTenant(user, selectedBranchId, devContextMode);
+    if (!this.storage) throw new BadRequestException('Product image storage is not configured.');
+    if (!files.length || files.length > 3 || new Set(files.map(f => f.key)).size !== files.length ||
+        files.some(f => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(f.key) || !f.file.buffer?.length))
+      throw new BadRequestException('Envie de uma a três imagens com identificadores únicos.');
+    const product = await measureProductStage('batchLookup', () => this.prisma.product.findFirst({
+      where: { id, tenantId: tenant.id, branchId: tenant.branchId }, include: { images: true },
+    }));
+    if (!product) throw new NotFoundException('Product not found.');
+    const results: Array<{ key: string; image?: ProductImage; error?: string }> = [];
+    const staged: Array<{ key: string; hash: string; uploaded: Awaited<ReturnType<SupabaseStorageService['uploadProductImage']>> }> = [];
+    for (const entry of files) {
+      const hash = createHash('sha256').update(entry.file.buffer!).digest('hex');
+      const prior = product.images.find(image => image.uploadKey === entry.key);
+      if (prior) {
+        results.push(prior.uploadHash === hash ? { key: entry.key, image: prior } : { key: entry.key, error: 'UPLOAD_KEY_CONFLICT' });
+        continue;
+      }
+      if (product.images.length + staged.length >= 3) {
+        results.push({ key: entry.key, error: 'PRODUCT_IMAGE_LIMIT' }); continue;
+      }
+      try {
+        // Keep CPU/decoded image memory bounded: prepare one image at a time.
+        const uploaded = await measureProductStage('batchStorage', () => this.storage!.uploadProductImage({
+          tenantId: tenant.id, branchId: tenant.branchId, productId: id, ownerProfileId: user?.id, file: entry.file,
+        }));
+        staged.push({ key: entry.key, hash, uploaded });
+      } catch { results.push({ key: entry.key, error: 'IMAGE_UPLOAD_FAILED' }); }
+    }
+    if (!staged.length) return { ok: true, results };
+    let committed: typeof results;
+    try {
+      committed = await measureProductStage('batchCommit', () => this.prisma.$transaction(async tx => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT id FROM products WHERE id = ${id}::uuid AND tenant_id = ${tenant.id}::uuid AND branch_id = ${tenant.branchId}::uuid FOR UPDATE`);
+        if (!locked.length) throw new NotFoundException('Product not found.');
+        const existing = await tx.productImage.findMany({ where: { productId: id } });
+        const output: typeof results = [];
+        const inserts: Prisma.ProductImageCreateManyInput[] = [];
+        for (const entry of staged) {
+          const prior = existing.find(image => image.uploadKey === entry.key);
+          if (prior) output.push(prior.uploadHash === entry.hash ? { key: entry.key, image: prior } : { key: entry.key, error: 'UPLOAD_KEY_CONFLICT' });
+          else if (existing.length + inserts.length >= 3) output.push({ key: entry.key, error: 'PRODUCT_IMAGE_LIMIT' });
+          else inserts.push({ productId: id, ...entry.uploaded, uploadKey: entry.key, uploadHash: entry.hash });
+        }
+        if (inserts.length) {
+          await tx.productImage.createMany({ data: inserts });
+          const saved = await tx.productImage.findMany({ where: { productId: id, uploadKey: { in: inserts.map(i => i.uploadKey!) } } });
+          output.push(...saved.map(image => ({ key: image.uploadKey!, image })));
+        }
+        return output;
+      }, { timeout: 20000 }));
+    } catch (error) {
+      await Promise.allSettled(staged.map(e => this.storage!.removeProductImage(e.uploaded.storagePath, e.uploaded.mediumPath, e.uploaded.thumbnailPath)));
+      throw error;
+    }
+    await Promise.allSettled(staged.filter(e => !committed.some(r => r.key === e.key && r.image?.storagePath === e.uploaded.storagePath)).map(e => this.storage!.removeProductImage(e.uploaded.storagePath, e.uploaded.mediumPath, e.uploaded.thumbnailPath)));
+    void this.recordProductUsage(user, tenant, 'product_image_upload', { dbWriteCount: 1, metadata: { productId: id, imageCount: committed.filter(r => r.image).length } }).catch(() => undefined);
+    return { ok: true, results: [...results, ...committed] };
+  }
+
   async uploadImage(
     user: AuthenticatedUser | undefined,
     id: string,

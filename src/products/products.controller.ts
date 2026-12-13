@@ -1,6 +1,14 @@
-import { hasFirebirdReader, inspectFirebird, FIREBIRD_IMPORT_MAX_BYTES } from './import/firebird-import';
-import { inspectProductSqlite, SQLITE_IMPORT_MAX_BYTES } from './import/sqlite-import';
 import {
+  hasFirebirdReader,
+  inspectFirebird,
+  FIREBIRD_IMPORT_MAX_BYTES,
+} from './import/firebird-import';
+import {
+  inspectProductSqlite,
+  SQLITE_IMPORT_MAX_BYTES,
+} from './import/sqlite-import';
+import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -83,7 +91,11 @@ export class ProductsController {
   @Get('import/capabilities')
   @Roles(Role.Admin)
   @UseGuards(JwtAuthGuard, RolesGuard, BranchContextGuard)
-  @RequireTenantContext({ requireBranch: true, writable: true, allowedRoles: [Role.Admin] })
+  @RequireTenantContext({
+    requireBranch: true,
+    writable: true,
+    allowedRoles: [Role.Admin],
+  })
   importCapabilities() {
     return { firebird: hasFirebirdReader() };
   }
@@ -128,11 +140,17 @@ export class ProductsController {
   @Post('import/firebird')
   @Roles(Role.Admin)
   @UseGuards(JwtAuthGuard, RolesGuard, BranchContextGuard, PublicRateLimitGuard)
-  @RequireTenantContext({ requireBranch: true, writable: true, allowedRoles: [Role.Admin] })
+  @RequireTenantContext({
+    requireBranch: true,
+    writable: true,
+    allowedRoles: [Role.Admin],
+  })
   @RateLimit({ max: 12, windowMs: 60_000 })
-  @UseInterceptors(FastifyFileInterceptor('file', {
-    limits: { fileSize: FIREBIRD_IMPORT_MAX_BYTES, files: 1 },
-  }))
+  @UseInterceptors(
+    FastifyFileInterceptor('file', {
+      limits: { fileSize: FIREBIRD_IMPORT_MAX_BYTES, files: 1 },
+    }),
+  )
   inspectFirebirdFile(
     @UploadedFile() file: { buffer: Buffer },
     @Query('table') table?: string,
@@ -143,11 +161,17 @@ export class ProductsController {
   @Post('import/sqlite')
   @Roles(Role.Admin)
   @UseGuards(JwtAuthGuard, RolesGuard, BranchContextGuard, PublicRateLimitGuard)
-  @RequireTenantContext({ requireBranch: true, writable: true, allowedRoles: [Role.Admin] })
+  @RequireTenantContext({
+    requireBranch: true,
+    writable: true,
+    allowedRoles: [Role.Admin],
+  })
   @RateLimit({ max: 20, windowMs: 60_000 })
-  @UseInterceptors(FastifyFileInterceptor('file', {
-    limits: { fileSize: SQLITE_IMPORT_MAX_BYTES, files: 1 },
-  }))
+  @UseInterceptors(
+    FastifyFileInterceptor('file', {
+      limits: { fileSize: SQLITE_IMPORT_MAX_BYTES, files: 1 },
+    }),
+  )
   inspectSqlite(
     @UploadedFile() file: { buffer: Buffer },
     @Query('table') table?: string,
@@ -165,7 +189,12 @@ export class ProductsController {
     @Headers('idempotency-key') idempotencyKey: string,
     @Headers('x-nextstock-branch-id') branchId?: string,
   ) {
-    return this.productsService.importBatch(req.user, body, idempotencyKey, branchId);
+    return this.productsService.importBatch(
+      req.user,
+      body,
+      idempotencyKey,
+      branchId,
+    );
   }
 
   @Post()
@@ -240,6 +269,65 @@ export class ProductsController {
     );
   }
 
+  @Post(':id/images/batch')
+  @Roles(Role.Admin)
+  @UseGuards(JwtAuthGuard, RolesGuard, PublicRateLimitGuard)
+  @RateLimit({ max: 20, windowMs: 60_000 })
+  async uploadImageBatch(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-nextstock-branch-id') selectedBranchId?: string,
+    @Headers('x-nextstock-dev-context') devContextMode?: string,
+  ) {
+    const request = req as Request & {
+      parts(options: object): AsyncIterable<{
+        type: string;
+        fieldname: string;
+        filename: string;
+        mimetype: string;
+        toBuffer(): Promise<Buffer>;
+      }>;
+    };
+    const files: Array<{
+      key: string;
+      file: {
+        buffer: Buffer;
+        size: number;
+        mimetype: string;
+        originalname: string;
+      };
+    }> = [];
+    for await (const part of request.parts({
+      limits: {
+        files: 3,
+        fields: 0,
+        parts: 3,
+        fileSize:
+          Number(process.env.PRODUCT_IMAGE_MAX_SIZE_MB || 5) * 1024 * 1024,
+      },
+    })) {
+      if (part.type !== 'file')
+        throw new BadRequestException('Envie somente imagens.');
+      const buffer = await part.toBuffer();
+      files.push({
+        key: part.fieldname,
+        file: {
+          buffer,
+          size: buffer.length,
+          mimetype: part.mimetype,
+          originalname: part.filename,
+        },
+      });
+    }
+    return this.productsService.uploadImageBatch(
+      req.user,
+      id,
+      files,
+      selectedBranchId,
+      devContextMode,
+    );
+  }
+
   @Post(':id/images/upload')
   @Roles(Role.Admin)
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -291,4 +379,3 @@ export class ProductsController {
     );
   }
 }
-
