@@ -23,9 +23,6 @@ export class BillingAccessInterceptor implements NestInterceptor {
     context: ExecutionContext,
     next: CallHandler,
   ): Promise<Observable<unknown>> {
-    if (process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() !== 'true') {
-      return next.handle();
-    }
     const exempt = this.reflector.getAllAndOverride<boolean>(BILLING_EXEMPT_KEY, [
       context.getHandler(),
       context.getClass(),

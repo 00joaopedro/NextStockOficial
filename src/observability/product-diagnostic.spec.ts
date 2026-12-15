@@ -64,6 +64,9 @@ describe('product diagnostics isolation', () => {
       tenantMember: {
         findFirst: jest.fn().mockResolvedValue({ id: 'member' }),
       },
+      tenant: {
+        findUnique: jest.fn().mockResolvedValue({ ownerPlanAccess: 'NORMAL' }),
+      },
       subscription: { findFirst: jest.fn().mockResolvedValue(null) },
     };
     const service = new BillingEntitlementService(db);

@@ -156,6 +156,9 @@ export class BillingController {
       allowedRoles: [Role.Admin],
       allowDevSupport: devContext?.toLowerCase() === 'support',
     });
+    if ((await this.access.ownerAccess(context.tenantId)) !== 'NORMAL') {
+      throw new ForbiddenException('A assinatura desta empresa é gerenciada pelo responsável do NextStock.');
+    }
     if (
       body.planSlug === PRODUCTION_TEST_PLAN_SLUG &&
       !canUseProductionTestCheckout(req.user)

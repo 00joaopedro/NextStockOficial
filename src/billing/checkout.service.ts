@@ -72,6 +72,13 @@ export class CheckoutService {
       allowedRoles: [Role.Admin],
       allowDevSupport: devContextMode?.toLowerCase() === 'support',
     });
+    const tenantAccess = await this.prisma.tenant.findUnique({
+      where: { id: context.tenantId },
+      select: { ownerPlanAccess: true },
+    });
+    if (tenantAccess && tenantAccess.ownerPlanAccess !== 'NORMAL') {
+      throw new ConflictException('A assinatura desta empresa é gerenciada pelo responsável do NextStock.');
+    }
     if (
       isProductionTestCheckout &&
       (await this.hasApprovedProductionTestPayment(context.tenantId))

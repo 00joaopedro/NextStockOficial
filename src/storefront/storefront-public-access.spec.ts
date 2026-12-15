@@ -48,6 +48,7 @@ describe('Public storefront with real tenant billing policy', () => {
         findUnique: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
       },
+      tenant: { findUnique: jest.fn().mockResolvedValue({ ownerPlanAccess: 'NORMAL' as string }) },
       subscription: {
         findFirst: jest
           .fn()
@@ -103,6 +104,14 @@ describe('Public storefront with real tenant billing policy', () => {
       expect.objectContaining({ where: { tenantId: 'tenant-a' } }),
     );
   });
+  it('accepts the special plan without a financial subscription and enforces owner revocation', async () => {
+    const { service, prisma } = setup();
+    prisma.tenant.findUnique.mockResolvedValue({ ownerPlanAccess: 'SPECIAL' });
+    await expect(service.getPublic('maximus-4')).resolves.toMatchObject({ store: { name: 'Maximus 4' } });
+    prisma.tenant.findUnique.mockResolvedValue({ ownerPlanAccess: 'REVOKED' });
+    await expect(service.getPublic('maximus-4')).rejects.toMatchObject({ status: 404 });
+  });
+
   it('serves product data over the real anonymous HTTP route without exposing internal identifiers', async () => {
     const { service, prisma } = setup();
     prisma.storefrontProduct.findMany.mockResolvedValue(

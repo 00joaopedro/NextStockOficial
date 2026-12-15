@@ -44,7 +44,8 @@ export function storefrontAvailability(
   const allowed =
     entitlement?.allowed &&
     (entitlement.subscription ||
-      entitlement.reason === 'ROLLOUT_ENFORCEMENT_DISABLED');
+      entitlement.reason === 'ROLLOUT_ENFORCEMENT_DISABLED' ||
+      entitlement.reason === 'SPECIAL_PLAN');
   const billingMessages: Record<string, string> = {
     NO_SUBSCRIPTION:
       'Esta empresa não possui uma assinatura autorizada para publicar a loja.',

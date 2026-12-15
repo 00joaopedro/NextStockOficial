@@ -23,10 +23,11 @@ export async function registerPublicStatic(app: FastifyInstance) {
         pathname !== '/api' &&
         !pathname.startsWith('/api/') &&
         pathname !== '/dev.html' &&
+        pathname !== '/acesso.html' &&
         pathname !== '/parceiros.html'
       );
     },
-    globIgnore: ['dev.html', 'parceiros.html'],
+    globIgnore: ['dev.html', 'parceiros.html', 'acesso.html'],
     setHeaders(reply: FastifyReply, filePath) {
       const setHeader = (
         name: Parameters<FastifyReply['header']>[0],

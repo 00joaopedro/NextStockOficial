@@ -6,10 +6,14 @@ import { BillingWebhookController } from './billing-webhook.controller';
 import { BillingController } from './billing.controller';
 import { BillingCoreModule } from './billing-core.module';
 
+import { OwnerPlanAccessController } from './owner-plan-access.controller';
+import { OwnerPlanAccessService } from './owner-plan-access.service';
+import { OwnerPlanAccessGuard } from './owner-plan-access.guard';
+
 @Module({
   imports: [AuthModule, BillingCoreModule],
-  controllers: [BillingController, BillingWebhookController],
-  providers: [PublicRateLimitGuard, CsrfOriginGuard],
+  controllers: [BillingController, BillingWebhookController, OwnerPlanAccessController],
+  providers: [PublicRateLimitGuard, CsrfOriginGuard, OwnerPlanAccessService, OwnerPlanAccessGuard],
   exports: [BillingCoreModule],
 })
 export class BillingModule {}

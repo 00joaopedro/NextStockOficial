@@ -46,6 +46,7 @@ describe('CheckoutService', () => {
     };
     const prisma = {
       plan: { findFirst: jest.fn().mockResolvedValue(plan) },
+      tenant: { findUnique: jest.fn().mockResolvedValue({ ownerPlanAccess: 'NORMAL' }) },
       subscription: { findFirst: jest.fn().mockResolvedValue({ id: 'sub' }) },
       checkoutSession: { findFirst: jest.fn().mockResolvedValue(null) },
       userProfile: {
@@ -148,6 +149,7 @@ describe('CheckoutService', () => {
     };
     const prisma = {
       plan: { findFirst: jest.fn().mockResolvedValue(plan) },
+      tenant: { findUnique: jest.fn().mockResolvedValue({ ownerPlanAccess: 'NORMAL' }) },
       subscription: { findFirst: jest.fn().mockResolvedValue({ id: 'sub' }) },
       checkoutSession: { findFirst: jest.fn().mockResolvedValue(null) },
       userProfile: {
@@ -289,6 +291,7 @@ describe('CheckoutService', () => {
             gatewayMappings: [{ provider: PaymentGatewayProvider.MERCADO_PAGO }],
           }),
         },
+        tenant: { findUnique: jest.fn().mockResolvedValue({ ownerPlanAccess: 'NORMAL' }) },
         subscription: {
           findFirst: jest.fn().mockResolvedValue({
             id: 'sub',
