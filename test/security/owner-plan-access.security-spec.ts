@@ -148,6 +148,7 @@ suite('owner plan access in PostgreSQL', () => {
           idempotencyKey: randomUUID(),
           payloadHash: 'test',
           externalReference: randomUUID(),
+          claimToken: randomUUID(),
           leaseExpiresAt: new Date(Date.now() + 5000),
         },
       });
