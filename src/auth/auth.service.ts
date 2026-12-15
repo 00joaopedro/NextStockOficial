@@ -919,6 +919,8 @@ export class AuthService {
       ? await this.billingEntitlement.forUser(user)
       : { allowed: true, reason: 'BILLING_SERVICE_UNAVAILABLE' };
     const billingEnforced =
+      billingState.reason === 'OWNER_ACCESS_REVOKED' ||
+      billingState.reason === 'OWNER_ACCESS_PENDING' ||
       process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() === 'true';
     await this.usageService?.record({
       userId: user.id,
@@ -999,6 +1001,8 @@ export class AuthService {
       ? await this.billingEntitlement.forUser(profileUser)
       : { allowed: true, reason: 'BILLING_SERVICE_UNAVAILABLE' };
     const billingEnforced =
+      billingState.reason === 'OWNER_ACCESS_REVOKED' ||
+      billingState.reason === 'OWNER_ACCESS_PENDING' ||
       process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() === 'true';
     await this.usageService?.record({
       userId: profileUser.id,
