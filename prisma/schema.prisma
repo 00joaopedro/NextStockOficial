@@ -430,6 +430,8 @@ model Tenant {
   mode                         SystemMode                    @default(visualizacao)
   currentPlanId                String?                       @map("current_plan_id") @db.Uuid
   currentPlan                  Plan?                         @relation("CurrentPlanTenants", fields: [currentPlanId], references: [id], onDelete: SetNull)
+  ownerPlanAccess              OwnerPlanAccess               @default(NORMAL) @map("owner_plan_access")
+  ownerPlanAccessVersion       Int                           @default(0) @map("owner_plan_access_version")
   subscriptions                Subscription[]
   branches                     Branch[]
   members                      TenantMember[]
@@ -2292,6 +2294,14 @@ enum UploadQuotaReservationState {
 enum SystemType {
   padrao
   petshop
+}
+
+enum OwnerPlanAccess {
+  NORMAL
+  GRANT_PENDING
+  SPECIAL
+  REVOKE_PENDING
+  REVOKED
 }
 
 enum SystemMode {

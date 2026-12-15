@@ -44,6 +44,7 @@ describe('promotional checkout recovery', () => {
           gatewayMappings: [{}],
         }),
       },
+      tenant: { findUnique: jest.fn().mockResolvedValue({ ownerPlanAccess: 'NORMAL' }) },
       subscription: {
         findFirst: jest
           .fn()

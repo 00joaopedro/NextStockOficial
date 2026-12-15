@@ -1,10 +1,13 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, RequestMethod, UnauthorizedException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
   FastifyAdapter,
   NestFastifyApplication,
 } from '@nestjs/platform-fastify';
 import { AppController } from './app.controller';
+import { registerPublicStatic } from './static/public-static';
+import { OwnerPlanAccessController } from './billing/owner-plan-access.controller';
+import { OwnerPlanAccessService } from './billing/owner-plan-access.service';
 import { AppService } from './app.service';
 import { DevSuperAdminGuard } from './auth/dev-super-admin.guard';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
@@ -42,15 +45,17 @@ class HeaderJwtGuard implements CanActivate {
 
 describe('GET /dev.html protection', () => {
   let app: NestFastifyApplication;
+  const lookup = jest.fn().mockResolvedValue({ name: 'Conta de teste' });
 
   beforeEach(async () => {
     process.env.DEV_SUPER_ADMIN_EMAILS = 'dev@example.com';
     process.env.DEV_SUPER_ADMIN_USER_IDS = '';
 
     const moduleRef = await Test.createTestingModule({
-      controllers: [AppController],
+      controllers: [AppController, OwnerPlanAccessController],
       providers: [
         AppService,
+        { provide: OwnerPlanAccessService, useValue: { lookup } },
         DevSuperAdminGuard,
         JwtAuthGuard,
       ],
@@ -62,12 +67,59 @@ describe('GET /dev.html protection', () => {
     app = moduleRef.createNestApplication<NestFastifyApplication>(
       new FastifyAdapter(),
     );
+    app.setGlobalPrefix('api', {
+      exclude: ['dev.html', 'parceiros.html', 'acesso.html'].map(path => ({ path, method: RequestMethod.GET })),
+    });
+    await registerPublicStatic(app.getHttpAdapter().getInstance());
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
   });
 
   afterEach(async () => {
     await app.close();
+  });
+
+  it('serves the owner page only to the configured Dev profile', async () => {
+    const previous = process.env.PLAN_ACCESS_OWNER_PROFILE_ID;
+    try {
+      process.env.PLAN_ACCESS_OWNER_PROFILE_ID = 'different-owner';
+      expect((await app.inject({ method: 'GET', url: '/acesso.html' })).statusCode).toBe(401);
+      for (const user of ['admin', 'dev']) {
+        expect((await app.inject({
+          method: 'GET', url: '/acesso.html', headers: { 'x-test-user': user },
+        })).statusCode).toBe(403);
+      }
+      process.env.PLAN_ACCESS_OWNER_PROFILE_ID = 'dev-id';
+      const response = await app.inject({
+        method: 'GET', url: '/acesso.html', headers: { 'x-test-user': 'dev' },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.body).toContain('Liberar plano especial');
+    } finally {
+      if (previous === undefined) delete process.env.PLAN_ACCESS_OWNER_PROFILE_ID;
+      else process.env.PLAN_ACCESS_OWNER_PROFILE_ID = previous;
+    }
+  });
+
+  it('rejects unauthenticated lookups and only lets the owner submit a valid email', async () => {
+    const previous = process.env.PLAN_ACCESS_OWNER_PROFILE_ID;
+    process.env.PLAN_ACCESS_OWNER_PROFILE_ID = 'dev-id';
+    lookup.mockClear();
+    try {
+      const request = { method: 'POST' as const, url: '/api/owner/plan-access/lookup', payload: { email: '  USER@example.com  ' } };
+      expect((await app.inject(request)).statusCode).toBe(401);
+      expect((await app.inject({ ...request, headers: { 'x-test-user': 'admin' } })).statusCode).toBe(403);
+      expect((await app.inject({
+        ...request, payload: { email: 'invalid' }, headers: { 'x-test-user': 'dev' },
+      })).statusCode).toBe(400);
+      expect(lookup).not.toHaveBeenCalled();
+      expect((await app.inject({ ...request, headers: { 'x-test-user': 'dev' } })).statusCode).toBe(201);
+      expect(lookup).toHaveBeenCalledWith('USER@example.com');
+    } finally {
+      if (previous === undefined) delete process.env.PLAN_ACCESS_OWNER_PROFILE_ID;
+      else process.env.PLAN_ACCESS_OWNER_PROFILE_ID = previous;
+    }
   });
 
   it('sem login nao entrega HTML', async () => {

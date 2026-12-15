@@ -438,6 +438,17 @@
     state.pendingPlanChange = data.pendingPlanChange || null;
     const entitlement = data.entitlement || {};
     const plan = subscription?.plan;
+    state.ownerManagedPlan = ["SPECIAL_PLAN", "OWNER_ACCESS_REVOKED", "OWNER_ACCESS_PENDING"].includes(entitlement.reason);
+    if (state.ownerManagedPlan) {
+      const special = entitlement.reason === "SPECIAL_PLAN";
+      el.currentPlan.textContent = special ? "Plano especial" : "Acesso administrado";
+      el.currentBadge.textContent = special ? "Ativo" : entitlement.reason === "OWNER_ACCESS_PENDING" ? "Em análise" : "Cancelado";
+      el.details.textContent = "Acesso administrado pelo responsável do NextStock.";
+      renderTrialExpiredAlert(entitlement);
+      renderCancellation(null);
+      updatePlanActionsForCancellation();
+      return;
+    }
     el.currentPlan.textContent = plan ? `Plano atual: ${plan.name}` : "Período gratuito";
     el.currentBadge.textContent = subscription?.status || entitlement.reason || "Sem assinatura";
     const details = [];
@@ -489,14 +500,14 @@
     return Boolean(state.subscription?.status === "canceled" && state.subscription?.cancelAtPeriodEnd && state.subscription?.currentPeriodEndsAt && new Date(state.subscription.currentPeriodEndsAt) > new Date());
   }
   function updatePlanActionsForCancellation() {
-    if (!cancellationPeriodActive()) return;
+    if (!state.ownerManagedPlan && !cancellationPeriodActive()) return;
     el.plans.querySelectorAll("button[data-billing-plan-action]").forEach((button) => {
       button.disabled = true;
-      button.title = "A renovação foi cancelada. Um novo checkout poderá ser criado após o fim do período já pago.";
+      button.title = state.ownerManagedPlan ? "Acesso administrado pelo responsável do NextStock." : "A renovação foi cancelada. Um novo checkout poderá ser criado após o fim do período já pago.";
     });
   }
   function canCancelSubscription() {
-    return Boolean(state.subscription && !["canceled", "expired", "suspended"].includes(state.subscription.status));
+    return Boolean(!state.ownerManagedPlan && state.subscription && !["canceled", "expired", "suspended"].includes(state.subscription.status));
   }
   function renderCancellation(subscription) {
     if (!el.cancellationPanel) return;

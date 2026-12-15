@@ -21,6 +21,7 @@ describe('Tenant access versus financial subscription state', () => {
         trialEndsAt: new Date(0),
       };
       const prisma = {
+        tenant: { findUnique: jest.fn().mockResolvedValue({ ownerPlanAccess: 'NORMAL' }) },
         subscription: { findFirst: jest.fn().mockResolvedValue(subscription) },
       };
       const service = new BillingEntitlementService(prisma as never);
@@ -40,6 +41,7 @@ describe('Tenant access versus financial subscription state', () => {
   it('uses the same tenant access policy for ordinary authenticated users', async () => {
     process.env.BILLING_ENFORCEMENT_ENABLED = 'false';
     const service = new BillingEntitlementService({
+      tenant: { findUnique: jest.fn().mockResolvedValue({ ownerPlanAccess: 'NORMAL' }) },
       subscription: {
         findFirst: jest
           .fn()

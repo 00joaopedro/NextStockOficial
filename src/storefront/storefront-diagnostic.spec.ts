@@ -25,6 +25,7 @@ describe('Read-only storefront report', () => {
     };
     const tx = {
       storefront: { findUnique: jest.fn().mockResolvedValue(store) },
+      tenant: { findUnique: jest.fn().mockResolvedValue({ ownerPlanAccess: 'NORMAL' }) },
       subscription: {
         findFirst: jest
           .fn()

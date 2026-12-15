@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acesso aos planos | NextStock</title>
+  <link rel="stylesheet" href="/Css/acesso.css">
+  <script src="/Js/acesso.js" defer></script>
+</head>
+<body>
+  <main>
+    <a href="/dev.html">NextStock · Painel Dev</a>
+    <h1>Acesso aos planos</h1>
+    <div class="actions">
+      <form data-action="grant">
+        <h2>Plano especial</h2>
+        <label for="grant-email">E-mail cadastrado</label>
+        <input id="grant-email" name="email" type="email" maxlength="254" required>
+        <button>Liberar plano especial</button>
+      </form>
+      <form data-action="revoke">
+        <h2>Cancelamento</h2>
+        <label for="revoke-email">E-mail cadastrado</label>
+        <input id="revoke-email" name="email" type="email" maxlength="254" required>
+        <button class="danger">Cancelar plano e acesso</button>
+      </form>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <dialog aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Confirmar alteração</h2>
+      <p id="account"></p>
+      <p id="consequence"></p>
+      <form method="dialog">
+        <button value="back">Voltar</button>
+        <button value="confirm">Confirmar</button>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

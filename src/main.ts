@@ -135,6 +135,7 @@ async function bootstrap() {
 
   app.setGlobalPrefix('api', {
     exclude: [
+      { path: 'acesso.html', method: RequestMethod.GET },
       { path: 'dev.html', method: RequestMethod.GET },
       { path: 'parceiros.html', method: RequestMethod.GET },
       { path: 'loja/:slug', method: RequestMethod.GET },

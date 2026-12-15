@@ -13,6 +13,8 @@ import { AppService } from './app.service';
 import { DevSuperAdminGuard } from './auth/dev-super-admin.guard';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 
+import { OwnerPlanAccessGuard } from './billing/owner-plan-access.guard';
+
 @Controller()
 export class AppController {
   constructor(private readonly appService: AppService) {}
@@ -25,6 +27,14 @@ export class AppController {
       app: 'NextStock',
       message: this.appService.getHello(),
     };
+  }
+
+  @Get('acesso.html')
+  @UseGuards(JwtAuthGuard, OwnerPlanAccessGuard)
+  @Header('Cache-Control', 'no-store')
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  accessHtml() {
+    return this.streamPublicHtml('acesso.html');
   }
 
   @Get('dev.html')

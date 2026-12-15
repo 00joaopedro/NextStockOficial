@@ -111,13 +111,16 @@ export class SubscriptionsService {
     return subscription;
   }
 
-  async cancelForTenant(tenantId: string) {
+  async cancelForTenant(tenantId: string, expectedSubscriptionId?: string) {
     const subscription = await this.prisma.subscription.findFirst({
       where: { tenantId },
       orderBy: { createdAt: 'desc' },
     });
     if (!subscription)
       throw new NotFoundException('Subscription não encontrada.');
+    if (expectedSubscriptionId && subscription.id !== expectedSubscriptionId) {
+      throw new ConflictException('A assinatura mudou durante o cancelamento.');
+    }
     const pendingPlanChange = await this.prisma.billingSubscriptionOperation.findFirst?.({
       where: { tenantId, subscriptionId: subscription.id, operation: { startsWith: 'PLAN_CHANGE:' }, state: { in: [BillingSubscriptionOperationState.CLAIMED, BillingSubscriptionOperationState.PROCESSING, BillingSubscriptionOperationState.UNKNOWN] } },
     });
