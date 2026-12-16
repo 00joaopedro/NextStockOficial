@@ -923,35 +923,61 @@
     });
   }
 
-  function openAnimalModal(mode, petId = null) {
+  let animalModalRevision = 0;
+  let animalDetailsReady = false;
+  let modalClientId = null;
+  let photoPreviewUrls = [];
+
+  async function openAnimalModal(mode, petId = null) {
+    if (mutationInFlight) return;
     const cliente = getSelectedClient();
     if (!cliente) {
       showAlertPopup('Aviso', 'Selecione um cliente primeiro.');
       return;
     }
     if (mode !== 'view' && !ensureCanWrite()) return;
+    const revision = ++animalModalRevision;
     modalMode = mode;
     editingPetId = petId;
+    modalClientId = cliente.id;
+    animalDetailsReady = mode === 'create';
     resetAnimalForm();
+    btnHabilitarEdicao.style.display = 'none';
+    animalModal.classList.add('active');
     if (mode === 'create') {
       modalTitle.textContent = 'Cadastrar Perfil do Animal';
       setFormEditable(true);
-      btnHabilitarEdicao.style.display = 'none';
-    } else {
-      const pet = cliente.animais.find((item) => item.id === petId);
-      if (!pet) return;
-      fillAnimalForm(pet);
-      const readOnly = mode === 'view';
-      setFormEditable(!readOnly);
-      btnHabilitarEdicao.style.display = authContext.isPreview ? 'none' : 'inline-block';
-      modalTitle.textContent = readOnly ? 'Perfil do Animal' : 'Atualizar Perfil do Animal';
+      return;
     }
-    animalModal.classList.add('active');
+
+    setFormEditable(false);
+    modalTitle.textContent = 'Carregando perfil do animal…';
+    try {
+      const response = await apiFetch(`/api/pets/${petId}`, { cache: 'no-store' });
+      if (revision !== animalModalRevision) return;
+      if (response?.pet?.clientId !== cliente.id || response.pet.id !== petId) {
+        throw new Error('Animal indisponível para este cliente.');
+      }
+      animalDetailsReady = true;
+      setFormEditable(mode === 'edit');
+      fillAnimalForm(normalizePet(response.pet));
+      updateAnimalInClient(cliente.id, response.pet);
+      btnHabilitarEdicao.style.display = mode === 'view' && !authContext.isPreview ? 'inline-block' : 'none';
+      modalTitle.textContent = mode === 'view' ? 'Perfil do Animal' : 'Atualizar Perfil do Animal';
+    } catch (error) {
+      if (revision !== animalModalRevision) return;
+      closeAnimalModal();
+      showAlertPopup('Erro', error.message || 'Não foi possível carregar o animal.');
+    }
   }
 
-  function closeAnimalModal() {
+  function closeAnimalModal(force = false) {
+    if (mutationInFlight && force !== true) return;
+    ++animalModalRevision;
     animalModal.classList.remove('active');
     resetAnimalForm();
+    animalDetailsReady = false;
+    modalClientId = null;
     editingPetId = null;
     modalMode = 'view';
   }
@@ -1008,6 +1034,7 @@
       field.value = '';
     });
     animalFotos.value = '';
+    clearPhotoPreviewUrls();
     currentPhotos = [];
     pendingPhotoFiles = [];
     imageList.innerHTML = '';
@@ -1027,52 +1054,94 @@
       vaccinesTaken: animalRemediosTomados.value.trim(),
       vaccinesPending: animalRemediosPendentes.value.trim(),
       description: animalDescricao.value.trim(),
-      species: 'dog',
+      ...(modalMode === 'create' ? { species: 'dog' } : {}),
     };
   }
 
-  async function saveAnimal() {
-    if (!ensureCanWrite()) return;
-    const cliente = getSelectedClient();
+  function updateAnimalInClient(clientId, pet) {
+    const cliente = clientes.find(item => item.id === clientId);
     if (!cliente) return;
+    const animal = normalizePet(pet);
+    const index = cliente.animais.findIndex(item => item.id === animal.id);
+    if (index < 0) cliente.animais.unshift(animal);
+    else cliente.animais[index] = animal;
+    if (selectedClientId === clientId) {
+      selectedPetId = animal.id;
+      renderPets();
+      fillAnimalSelect();
+    }
+  }
+
+  async function measureAnimalRequest(name, request) {
+    const start = performance.now();
+    try {
+      return await request();
+    } finally {
+      performance.clearMeasures(name);
+      performance.measure(name, { start, end: performance.now() });
+    }
+  }
+
+  async function saveAnimal() {
+    if (!ensureCanWrite() || !animalDetailsReady || modalMode === 'view') return;
+    const clientId = modalClientId;
     const data = getAnimalFormData();
-    if (!data.name) {
+    if (!clientId || !data.name) {
       showAlertPopup('Aviso', 'Preencha o nome do animal.');
       return;
     }
-    const url = modalMode === 'create'
-      ? `/api/pet-clients/${cliente.id}/pets`
-      : `/api/pets/${editingPetId}`;
-    const method = modalMode === 'create' ? 'POST' : 'PATCH';
+    const creating = modalMode === 'create';
+    const url = creating ? `/api/pet-clients/${clientId}/pets` : `/api/pets/${editingPetId}`;
     await runMutation({
-      loading: modalMode === 'create' ? 'Criando perfil do animal...' : 'Salvando perfil do animal...',
-      success: modalMode === 'create' ? 'Animal cadastrado com sucesso.' : 'Dados do animal atualizados com sucesso.',
-      busyLabel: modalMode === 'create' ? 'Criando...' : 'Salvando...',
+      loading: creating ? 'Criando perfil do animal...' : 'Salvando perfil do animal...',
+      success: creating ? 'Animal cadastrado com sucesso.' : 'Dados do animal atualizados com sucesso.',
+      busyLabel: creating ? 'Criando...' : 'Salvando...',
     }, async () => {
-      const response = await apiFetch(url, {
-        method,
+      const response = await measureAnimalRequest('nextstock:pet:save', () => apiFetch(url, {
+        method: creating ? 'POST' : 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
-      });
-      const petId = response.pet.id;
-      await uploadPendingPhotos(petId);
-      selectedPetId = petId;
-      closeAnimalModal();
-      await loadClientes();
-      fillAnimalSelect();
+      }));
+      // Keep the persisted ID before uploading. A retry updates this animal.
+      editingPetId = response.pet.id;
+      modalMode = 'edit';
+      modalTitle.textContent = 'Atualizar Perfil do Animal';
+      const pet = response.pet;
+      currentPhotos = normalizePet(pet).fotos;
+      updateAnimalInClient(clientId, pet);
+      if (pendingPhotoFiles.length) {
+        showAlertPopup('Processando', 'Enviando fotos do animal...', false);
+        try {
+          const uploaded = await uploadPendingPhotos(pet.id);
+          pet.photos = [...(pet.photos || []), ...uploaded.photos];
+          // After a lost upload response, PATCH may already include replayed photos.
+          pet.photos = [...new Map(pet.photos.map(photo => [photo.id, photo])).values()];
+          currentPhotos = normalizePet(pet).fotos;
+          updateAnimalInClient(clientId, pet);
+        } catch (error) {
+          renderPhotoManager();
+          throw new Error(`Os dados do animal foram salvos. ${error.message}`);
+        }
+        if (pendingPhotoFiles.length) {
+          renderPhotoManager();
+          throw new Error('Os dados do animal foram salvos. Há fotos pendentes. Salve novamente para tentar enviá-las.');
+        }
+      }
+      closeAnimalModal(true);
     });
   }
 
   async function uploadPendingPhotos(petId) {
-    for (const file of pendingPhotoFiles) {
-      const formData = new FormData();
-      formData.append('file', file, file.name);
-      await apiFetch(`/api/pets/${petId}/photos`, {
-        method: 'POST',
-        body: formData,
-        headers: branchHeader(),
-      });
-    }
+    const formData = new FormData();
+    for (const { file, key } of pendingPhotoFiles) formData.append(key, file, file.name);
+    const response = await measureAnimalRequest('nextstock:pet:photo-batch', () =>
+      apiFetch(`/api/pets/${petId}/photos/batch`, { method: 'POST', body: formData }),
+    );
+    const confirmed = new Map((response?.results || [])
+      .filter(item => item.photo?.id)
+      .map(item => [item.key, item.photo]));
+    pendingPhotoFiles = pendingPhotoFiles.filter(item => !confirmed.has(item.key));
+    return { photos: [...confirmed.values()] };
   }
 
   function deleteSelectedPet() {
@@ -1103,16 +1172,22 @@
     openAnimalModal('edit', selectedPetId);
   }
 
+  function clearPhotoPreviewUrls() {
+    photoPreviewUrls.forEach(url => URL.revokeObjectURL(url));
+    photoPreviewUrls = [];
+  }
+
   function renderPhotoManager() {
+    clearPhotoPreviewUrls();
     imageList.innerHTML = '';
     photoPreviewGrid.innerHTML = '';
     const allPhotos = [
       ...currentPhotos,
-      ...pendingPhotoFiles.map((file, index) => ({
-        name: file.name,
-        src: URL.createObjectURL(file),
-        pendingIndex: index,
-      })),
+      ...pendingPhotoFiles.map(({ file }, index) => {
+        const src = URL.createObjectURL(file);
+        photoPreviewUrls.push(src);
+        return { name: file.name, src, pendingIndex: index };
+      }),
     ];
     if (!allPhotos.length) return;
     allPhotos.forEach((photo, index) => {
@@ -1133,11 +1208,17 @@
     });
     imageList.querySelectorAll('.remove-image-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        if (mutationInFlight || !animalDetailsReady || !ensureCanWrite()) return;
         const index = Number(btn.dataset.index);
         const photo = allPhotos[index];
         if (photo?.id && editingPetId) {
-          await apiFetch(`/api/pets/${editingPetId}/photos/${photo.id}`, { method: 'DELETE' });
-          currentPhotos = currentPhotos.filter((item) => item.id !== photo.id);
+          await runMutation({ loading: 'Removendo foto…', success: 'Foto removida.' }, async () => {
+            await apiFetch(`/api/pets/${editingPetId}/photos/${photo.id}`, { method: 'DELETE' });
+            currentPhotos = currentPhotos.filter(item => item.id !== photo.id);
+            const animal = clientes.find(item => item.id === modalClientId)?.animais.find(item => item.id === editingPetId);
+            if (animal) animal.fotos = [...currentPhotos];
+            renderPets();
+          });
         } else if (photo?.pendingIndex !== undefined) {
           pendingPhotoFiles.splice(photo.pendingIndex, 1);
         }
@@ -1147,7 +1228,7 @@
   }
 
   function handlePhotoUpload(files) {
-    if (!ensureCanWrite()) return;
+    if (mutationInFlight || !animalDetailsReady || !ensureCanWrite()) return;
     const selectedFiles = Array.from(files || []);
     if (!selectedFiles.length) return;
 
@@ -1168,7 +1249,7 @@
       animalFotos.value = '';
       return;
     }
-    pendingPhotoFiles.push(...selectedFiles);
+    pendingPhotoFiles.push(...selectedFiles.map(file => ({ file, key: crypto.randomUUID() })));
     animalFotos.value = '';
     renderPhotoManager();
   }
@@ -1240,10 +1321,11 @@
     btnFecharModal.addEventListener('click', closeAnimalModal);
     btnSalvarAnimal.addEventListener('click', () => showConfirmPopup('Salvar alteracoes', 'Deseja salvar os dados do animal?', saveAnimal));
     btnHabilitarEdicao.addEventListener('click', () => {
-      if (!ensureCanWrite() || !editingPetId) return;
+      if (mutationInFlight || !animalDetailsReady || !ensureCanWrite() || !editingPetId) return;
       modalMode = 'edit';
       modalTitle.textContent = 'Atualizar Perfil do Animal';
       setFormEditable(true);
+      renderPhotoManager();
       showAlertPopup('Edicao liberada', 'Agora voce pode atualizar os dados do animal e salvar as alteracoes.');
     });
     animalFotos.addEventListener('change', (event) => {

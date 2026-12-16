@@ -2,7 +2,11 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { AgendaPetStatus, Role } from '@prisma/client';
 import { PetsService } from './pets.service';
 
-const context = { tenantId: 'tenant-pet', branchId: 'branch-pet', mode: 'petshop' };
+const context = {
+  tenantId: 'tenant-pet',
+  branchId: 'branch-pet',
+  mode: 'petshop',
+};
 
 function user(): AuthenticatedUser {
   return {
@@ -22,7 +26,7 @@ function user(): AuthenticatedUser {
 }
 
 function prismaMock() {
-  return {
+  const tx = {
     petClient: {
       findFirst: jest.fn().mockResolvedValue({ id: 'client-1' }),
     },
@@ -53,15 +57,14 @@ function prismaMock() {
         photos: [],
       }),
     },
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'pet-1' }]),
     petPhoto: {
-      count: jest.fn().mockResolvedValue(0),
       findMany: jest.fn().mockResolvedValue([]),
-      create: jest.fn().mockResolvedValue({
-        id: 'photo-1',
-        fileName: 'thor.jpg',
-        fileUrl: 'https://example.com/thor.jpg',
-        storagePath: 'tenant-pet/pet-1/photo.jpg',
-      }),
+      createManyAndReturn: jest.fn(({ data }) =>
+        Promise.resolve(
+          data.map((photo: object) => ({ ...photo, id: 'photo-1' })),
+        ),
+      ),
       findFirst: jest.fn().mockResolvedValue({
         id: 'photo-1',
         petId: 'pet-1',
@@ -96,6 +99,7 @@ function prismaMock() {
       ]),
     },
   };
+  return { ...tx, $transaction: jest.fn((work) => work(tx)) };
 }
 
 describe('PetsService', () => {
@@ -104,7 +108,11 @@ describe('PetsService', () => {
     const petClientsService = {
       resolvePetShopContext: jest.fn().mockResolvedValue(context),
     };
-    const service = new PetsService(prisma as any, petClientsService as any, {} as any);
+    const service = new PetsService(
+      prisma as any,
+      petClientsService as any,
+      {} as any,
+    );
 
     const result = await service.create(user(), 'client-1', {
       name: 'Thor',
@@ -195,7 +203,7 @@ describe('PetsService', () => {
     });
 
     expect(result.photo).toMatchObject({ id: 'photo-1' });
-    expect(prisma.petPhoto.create).toHaveBeenCalled();
+    expect(prisma.petPhoto.createManyAndReturn).toHaveBeenCalled();
   });
 
   it('recria URLs das fotos do perfil antes de responder', async () => {

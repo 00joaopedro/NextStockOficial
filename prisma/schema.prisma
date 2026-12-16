@@ -1284,6 +1284,8 @@ model PetPhoto {
   width         Int?
   height        Int?
   thumbnailSize Int?     @map("thumbnail_size")
+  uploadKey     String?  @map("upload_key")
+  uploadHash    String?  @map("upload_hash")
   createdAt     DateTime @default(now()) @map("created_at")
 
   tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -1295,6 +1297,7 @@ model PetPhoto {
   @@index([petId])
   @@index([petId, createdAt])
   @@index([tenantId, branchId, petId, createdAt])
+  @@unique([petId, uploadKey])
   @@map("pet_photos")
 }
 

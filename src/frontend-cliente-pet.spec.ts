@@ -29,9 +29,9 @@ describe('clientePet.html production wiring', () => {
     expect(script).toContain('/api/auth/profile');
     expect(script).toContain('/api/system/context');
     expect(script).toContain('/api/pet-clients');
-    expect(script).toContain('/api/pets/${petId}/photos');
+    expect(script).toContain('/api/pets/${petId}/photos/batch');
     expect(script).toContain('new FormData()');
-    expect(script).toContain("formData.append('file', file, file.name)");
+    expect(script).toContain("formData.append(key, file, file.name)");
     expect(script).toContain("!file.type.startsWith('image/')");
     expect(script).not.toContain('file.size > 5 * 1024 * 1024');
   });

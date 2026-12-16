@@ -1,10 +1,12 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { measureProductStage } from '../observability/product-diagnostic';
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { PetPhoto, Prisma } from '@prisma/client';
 import {
   agendaPetListInclude,
   agendaPetListOrderBy,
@@ -23,6 +25,12 @@ type UploadFile = {
   size?: number;
   buffer?: Buffer;
 };
+
+type PhotoResult = { key: string; photo?: PetPhoto; error?: string };
+type PendingPhoto = { key: string; file: UploadFile };
+
+const PHOTO_LIMIT = 3;
+const UPLOAD_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class PetsService {
@@ -204,57 +212,191 @@ export class PetsService {
     file: UploadFile,
     selectedBranchId?: string,
   ) {
+    const batch = await this.addPhotosBatch(
+      user,
+      id,
+      [{ key: randomUUID(), file }],
+      selectedBranchId,
+      true,
+    );
+    const result = batch.results[0];
+    if (!result.photo) {
+      throw new BadRequestException(
+        'É permitido adicionar no máximo 3 fotos por animal.',
+      );
+    }
+    return { ok: true, photo: result.photo };
+  }
+
+  async addPhotosBatch(
+    user: AuthenticatedUser | undefined,
+    id: string,
+    files: PendingPhoto[],
+    selectedBranchId?: string,
+    singleUpload = false,
+  ) {
     const context = await this.petClientsService.resolvePetShopContext(
       user,
       selectedBranchId,
       true,
     );
-    await this.assertPet(context.tenantId, context.branchId, id, false);
-
-    const currentCount = await this.prisma.petPhoto.count({
-      where: { tenantId: context.tenantId, branchId: context.branchId, petId: id },
-    });
-
-    if (currentCount >= 3) {
-      throw new BadRequestException('E permitido adicionar no maximo 3 fotos por animal.');
-    }
-
-    const uploaded = await this.storage.uploadPetPhoto({
-      tenantId: context.tenantId,
-      branchId: context.branchId!,
-      petId: id,
-      ownerProfileId: user?.id,
+    const entries = files.map(({ key, file }) => ({
+      key: key.toLowerCase(),
       file,
-    });
-
-    let photo: any;
-    try {
-      photo = await this.prisma.petPhoto.create({
-        data: {
-          tenantId: context.tenantId,
-          branchId: context.branchId,
-          petId: id,
-          ...uploaded,
-        },
-      });
-    } catch (error) {
-      await this.storage.removePetPhotoVariants(
-        uploaded.storagePath,
-        uploaded.mediumPath,
-        uploaded.thumbnailPath,
+    }));
+    if (
+      !entries.length ||
+      entries.length > PHOTO_LIMIT ||
+      new Set(entries.map((entry) => entry.key)).size !== entries.length ||
+      entries.some(
+        (entry) => !UPLOAD_KEY.test(entry.key) || !entry.file.buffer?.length,
+      )
+    ) {
+      throw new BadRequestException(
+        'Envie de uma a três fotos com identificadores únicos.',
       );
-      throw error;
     }
 
-    await this.recordUsage(user, 'pet_photo_upload', 0, 1, {
-      petId: id,
-      photoId: photo.id,
-    });
+    const { tenantId, branchId } = context;
+    const scope = { tenantId, branchId, petId: id };
+    const pet = await measureProductStage('petPhotoLookup', () =>
+      this.prisma.pet.findFirst({
+        where: { id, tenantId, branchId, deletedAt: null },
+        select: { photos: { where: { tenantId, branchId } } },
+      }),
+    );
+    if (!pet) throw new NotFoundException('Animal nao encontrado.');
+    const results: PhotoResult[] = [];
+    const staged: Array<{
+      key: string;
+      hash: string;
+      uploaded: Awaited<ReturnType<SupabaseStorageService['uploadPetPhoto']>>;
+    }> = [];
 
-    const [formattedPhoto] = await this.formatPhotos([photo]);
-    return { ok: true, photo: formattedPhoto };
+    for (const { key, file } of entries) {
+      const hash = createHash('sha256').update(file.buffer!).digest('hex');
+      const previous = pet.photos.find((photo) => photo.uploadKey === key);
+      if (previous) {
+        results.push(this.replayPhoto(key, hash, previous));
+        continue;
+      }
+      if (pet.photos.length + staged.length >= PHOTO_LIMIT) {
+        results.push({ key, error: 'PET_PHOTO_LIMIT' });
+        continue;
+      }
+      try {
+        const uploaded = await measureProductStage('petPhotoStorage', () =>
+          this.storage.uploadPetPhoto({
+            tenantId,
+            branchId: branchId!,
+            petId: id,
+            ownerProfileId: user?.id,
+            file,
+          }),
+        );
+        staged.push({ key, hash, uploaded });
+      } catch (error) {
+        if (singleUpload) throw error;
+        results.push({ key, error: 'PET_PHOTO_UPLOAD_FAILED' });
+      }
+    }
+
+    if (staged.length) {
+      const removeStaged = (entries: typeof staged) =>
+        Promise.allSettled(
+          entries.map(({ uploaded }) =>
+            this.storage.removePetPhotoVariants(
+              uploaded.storagePath,
+              uploaded.mediumPath,
+              uploaded.thumbnailPath,
+            ),
+          ),
+        );
+      let committed: PhotoResult[];
+      try {
+        committed = await measureProductStage('petPhotoCommit', () =>
+          this.prisma.$transaction(
+            async (tx) => {
+              const locked = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM pets WHERE id = ${id}::uuid AND tenant_id = ${tenantId}::uuid
+              AND branch_id = ${branchId}::uuid AND deleted_at IS NULL FOR UPDATE
+          `;
+              if (!locked.length)
+                throw new NotFoundException('Animal nao encontrado.');
+              const existing = await tx.petPhoto.findMany({ where: scope });
+              const output: PhotoResult[] = [];
+              const inserts: Prisma.PetPhotoCreateManyInput[] = [];
+              for (const { key, hash, uploaded } of staged) {
+                const previous = existing.find(
+                  (photo) => photo.uploadKey === key,
+                );
+                if (previous)
+                  output.push(this.replayPhoto(key, hash, previous));
+                else if (existing.length + inserts.length >= PHOTO_LIMIT)
+                  output.push({ key, error: 'PET_PHOTO_LIMIT' });
+                else
+                  inserts.push({
+                    ...scope,
+                    ...uploaded,
+                    uploadKey: key,
+                    uploadHash: hash,
+                  });
+              }
+              if (inserts.length) {
+                const saved = await tx.petPhoto.createManyAndReturn({
+                  data: inserts,
+                });
+                output.push(
+                  ...saved.map((photo) => ({ key: photo.uploadKey!, photo })),
+                );
+              }
+              return output;
+            },
+            { timeout: 20000 },
+          ),
+        );
+      } catch (error) {
+        await removeStaged(staged);
+        throw error;
+      }
+      const saved = staged.filter((entry) =>
+        committed.some(
+          (result) =>
+            result.key === entry.key &&
+            result.photo?.storagePath === entry.uploaded.storagePath,
+        ),
+      );
+      await removeStaged(staged.filter((entry) => !saved.includes(entry)));
+      results.push(...committed);
+      if (saved.length)
+        void this.recordUsage(user, 'pet_photo_upload', 0, saved.length, {
+          petId: id,
+          imageCount: saved.length,
+        }).catch(() => undefined);
+    }
+
+    const formatted = await this.formatPhotos(
+      results.flatMap((result) => (result.photo ? [result.photo] : [])),
+    );
+    return {
+      ok: true,
+      results: entries.map(({ key }) => {
+        const result = results.find((item) => item.key === key)!;
+        return result.photo
+          ? {
+              key,
+              photo: formatted.find((photo) => photo.id === result.photo?.id),
+            }
+          : result;
+      }),
+    };
   }
 
+  private replayPhoto(key: string, hash: string, photo: PetPhoto): PhotoResult {
+    return photo.uploadHash === hash
+      ? { key, photo }
+      : { key, error: 'PET_PHOTO_KEY_CONFLICT' };
+  }
   async removePhoto(
     user: AuthenticatedUser | undefined,
     id: string,
@@ -435,6 +577,8 @@ export class PetsService {
 
       return {
         ...photo,
+        uploadKey: undefined,
+        uploadHash: undefined,
         fileUrl,
         mediumUrl: fileUrl,
         thumbnailUrl,
