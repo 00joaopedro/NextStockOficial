@@ -45,6 +45,20 @@ suite('product image replay and slot concurrency', () => {
         ),
       removeProductImage: jest.fn().mockResolvedValue(undefined),
     };
+    function synchronizeUploads(count: number) {
+      let release!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let arrived = 0;
+      for (let i = 0; i < count; i++) {
+        storage.uploadProductImage.mockImplementationOnce(async () => {
+          if (++arrived === count) release();
+          await ready;
+          return { fileName: 'test.webp', storagePath: randomUUID() };
+        });
+      }
+    }
     const service = new ProductsService(
       db as any,
       undefined,
@@ -66,7 +80,15 @@ suite('product image replay and slot concurrency', () => {
         undefined,
         key,
       );
-    return { branch, product, storage, service, user, upload };
+    return {
+      branch,
+      product,
+      storage,
+      service,
+      user,
+      upload,
+      synchronizeUploads,
+    };
   }
   it('replays identical concurrent uploads and rejects different bytes under the same key', async () => {
     const f = await fixture();
@@ -85,6 +107,7 @@ suite('product image replay and slot concurrency', () => {
   });
   it('never exceeds three slots with concurrent distinct uploads', async () => {
     const f = await fixture();
+    f.synchronizeUploads(4);
     const r = await Promise.allSettled(
       Array.from({ length: 4 }, () => f.upload(randomUUID())),
     );
@@ -234,6 +257,7 @@ suite('product image replay and slot concurrency', () => {
   });
   it('serializes competing batches and individual uploads at the three-image limit', async () => {
     const f = await fixture();
+    f.synchronizeUploads(3);
     const files = Array.from({ length: 3 }, () => ({
       key: randomUUID(),
       file: {
