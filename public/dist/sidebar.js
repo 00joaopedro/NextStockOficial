@@ -15,6 +15,7 @@ const TENANT_MODULES = {
 };
 const SIDEBAR_ITEMS = [
     { label: 'Dev', href: 'dev.html', key: 'dev', module: 'dev' },
+    { label: 'Acesso aos planos', href: 'acesso.html', key: 'acesso', module: 'dev' },
     {
         label: 'Parceiros',
         href: 'parceiros.html',
@@ -266,6 +267,7 @@ function normalizeContext(value) {
         isSuperAdmin: isSuperAdminUser(candidate),
         is_super_admin: isSuperAdminUser(candidate),
         isDevSuperAdmin: isDevSuperAdminUser(candidate),
+        canManagePlanAccess: candidate?.canManagePlanAccess === true,
         allowedSystemTypes: Array.isArray(candidate?.allowedSystemTypes)
             ? candidate.allowedSystemTypes
             : [],
@@ -388,7 +390,7 @@ function writeSidebarSnapshot(context, menu) {
             expiresAt: generatedAt + SIDEBAR_CACHE_TTL_MS,
             scope: snapshotScope(context),
             context: normalizeContext(context),
-            menu: menu.map(({ label, href, key, module }) => ({ label, href, key, module })),
+            menu: menu.filter(item => item.key !== 'acesso').map(({ label, href, key, module }) => ({ label, href, key, module })),
         };
         const encoded = JSON.stringify(snapshot);
         if (encoded.length <= 64 * 1024)
@@ -477,7 +479,8 @@ function getMenuByContext(context) {
     if (isDevSuperAdminUser(context)) {
         return [
             ...contextMenu,
-            ...SIDEBAR_ITEMS.filter((item) => item.module === 'dev'),
+            ...SIDEBAR_ITEMS.filter((item) => item.module === 'dev' &&
+                (item.key !== 'acesso' || context.canManagePlanAccess === true)),
         ];
     }
     return contextMenu;

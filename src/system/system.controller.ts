@@ -1,4 +1,4 @@
-import { Controller, Get, Headers, Req } from '@nestjs/common';
+import { Controller, Get, Header, Headers, Req } from '@nestjs/common';
 import { UseGuards } from '@nestjs/common';
 import type { Request } from '../common/http-types';
 import { DevSuperAdminGuard } from '../auth/dev-super-admin.guard';
@@ -15,6 +15,7 @@ export class SystemController {
   constructor(private readonly systemService: SystemService) {}
 
   @Get('context')
+  @Header('Cache-Control', 'no-store')
   getContext(
     @Req() request: Request,
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,

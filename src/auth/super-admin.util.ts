@@ -59,3 +59,8 @@ export function isDevSuperAdmin(user?: SuperAdminCandidate | null): boolean {
 
 export const canAccessDev = isDevSuperAdmin;
 export const hasFullDevAccess = isDevSuperAdmin;
+
+export function canManagePlanAccess(user?: SuperAdminCandidate | null): boolean {
+  const ownerId = process.env.PLAN_ACCESS_OWNER_PROFILE_ID?.trim();
+  return Boolean(ownerId && user?.id === ownerId && canAccessDev(user));
+}

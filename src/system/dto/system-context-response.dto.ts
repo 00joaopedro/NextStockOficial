@@ -8,6 +8,7 @@ export class SystemContextResponseDto {
   systemType?: string;
   isSuperAdmin?: boolean;
   isDevSuperAdmin?: boolean;
+  canManagePlanAccess?: boolean;
   allowedSystemTypes?: string[];
   role?: string;
   selectedBranch?: {

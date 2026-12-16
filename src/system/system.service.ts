@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { existsSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { SystemContextResponseDto } from './dto/system-context-response.dto';
-import { canAccessDev, isSuperAdmin } from '../auth/super-admin.util';
+import { canAccessDev, canManagePlanAccess, isSuperAdmin } from '../auth/super-admin.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantContextService } from '../tenancy/tenant-context.service';
 import { SystemMode } from './enums/system-mode.enum';
@@ -71,6 +71,7 @@ export class SystemService {
       systemType: operationalContext.systemType,
       isSuperAdmin: isSuperAdmin(currentUser),
       isDevSuperAdmin: canAccessDev(currentUser),
+      canManagePlanAccess: canManagePlanAccess(currentUser),
       role: operationalContext.role,
       allowedSystemTypes: canAccessDev(currentUser)
         ? [operationalContext.systemType]
