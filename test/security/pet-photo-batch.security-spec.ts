@@ -121,11 +121,29 @@ suite('pet photo batch with PostgreSQL', () => {
   it('limita envios concorrentes em lote e no endpoint individual a três fotos', async () => {
     const { user, client } = await fixture();
     const { pet } = await service.create(user, client.id, { name: 'Luna' });
-    await Promise.allSettled([
+    // Let all three operations reach storage before any can commit.
+    const upload = storage.uploadPetPhoto.getMockImplementation()!;
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let arrived = 0;
+    const rendezvous = async (input: Parameters<typeof upload>[0]) => {
+      if (++arrived === 3) release();
+      await ready;
+      return upload(input);
+    };
+    storage.uploadPetPhoto
+      .mockImplementationOnce(rendezvous)
+      .mockImplementationOnce(rendezvous)
+      .mockImplementationOnce(rendezvous);
+    const results = await Promise.allSettled([
       service.addPhotosBatch(user, pet.id, [file('a'), file('b'), file('c')]),
       service.addPhotosBatch(user, pet.id, [file('d'), file('e'), file('f')]),
       service.addPhoto(user, pet.id, file('g').file),
     ]);
+    expect(results[0].status).toBe('fulfilled');
+    expect(results[1].status).toBe('fulfilled');
     expect(await db.petPhoto.count({ where: { petId: pet.id } })).toBe(3);
     expect(storage.removePetPhotoVariants).toHaveBeenCalled();
   });
