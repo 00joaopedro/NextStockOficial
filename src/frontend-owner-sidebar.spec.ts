@@ -13,7 +13,7 @@ describe('owner plan access navigation', () => {
   ])('filters the shared sidebar (%s, %s)', (dev, permission, visible) => {
     const source = publicFile('dist/sidebar.js');
     const definitions = source.slice(
-      0,
+      source.indexOf('const SYSTEM_CONTEXT_ENDPOINT'),
       source.indexOf('function injectSidebarStyles'),
     );
     const contextDefinition = source.slice(
