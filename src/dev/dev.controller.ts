@@ -2,6 +2,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Header,
   Query,
   Req,
   UseGuards,
@@ -11,7 +12,7 @@ import {
 import type { Request } from '../common/http-types';
 import { DevSuperAdminGuard } from '../auth/dev-super-admin.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { canAccessDev } from '../auth/super-admin.util';
+import { canAccessDev, canManagePlanAccess } from '../auth/super-admin.util';
 import { DevService } from './dev.service';
 import { DevQueryDto } from './dto/dev-query.dto';
 import { DevUsageQueryDto } from './dto/dev-usage-query.dto';
@@ -39,10 +40,14 @@ export class DevController {
   }
 
   @Get('health')
+  @Header('Cache-Control', 'no-store')
   async getHealth(@Req() request: Request) {
     this.assertDevSuperAdmin(request.user);
     await this.devWorkspaces.ensureDefaultWorkspaces(request.user!.id);
-    return this.devService.getHealth();
+    return {
+      ...(await this.devService.getHealth()),
+      canManagePlanAccess: canManagePlanAccess(request.user),
+    };
   }
 
   @Get('workspaces')

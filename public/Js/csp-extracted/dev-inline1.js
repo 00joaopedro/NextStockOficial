@@ -11,6 +11,7 @@
       { label: 'Despesas', file: 'despesas.html', href: 'despesas.html' },
       { label: 'Caixa', file: 'caixa.html', href: 'caixa.html' },
       { label: 'Parceiros', file: 'parceiros.html', href: 'parceiros.html' },
+      { label: 'Acesso aos planos', file: 'acesso.html', href: 'acesso.html', ownerOnly: true },
       { label: 'Promoção', file: 'promocao-admin.html', href: 'promocao-admin.html' },
       { label: 'Perfil', file: 'perfil.html', href: 'perfil.html' }
     ];
@@ -348,7 +349,7 @@
         }
         document.body.classList.remove('dev-access-pending', 'dev-access-denied');
         recordDevPageView();
-        renderPages(PUBLIC_PAGES);
+        renderPages(PUBLIC_PAGES.filter(page => !page.ownerOnly || health.canManagePlanAccess === true));
         await Promise.all([loadDevOverview(), loadUsersUsage()]);
       } catch (error) {
         document.body.classList.remove('dev-access-pending');

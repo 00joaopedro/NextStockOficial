@@ -15,7 +15,14 @@ describe('DevController', () => {
 
   let controller: DevController;
 
+  const previousOwner = process.env.PLAN_ACCESS_OWNER_PROFILE_ID;
+  afterEach(() => {
+    if (previousOwner === undefined) delete process.env.PLAN_ACCESS_OWNER_PROFILE_ID;
+    else process.env.PLAN_ACCESS_OWNER_PROFILE_ID = previousOwner;
+  });
+
   beforeEach(() => {
+    delete process.env.PLAN_ACCESS_OWNER_PROFILE_ID;
     jest.clearAllMocks();
     process.env.DEV_SUPER_ADMIN_EMAILS = '';
     process.env.DEV_SUPER_ADMIN_USER_IDS = '';
@@ -63,6 +70,7 @@ describe('DevController', () => {
       } as any),
     ).resolves.toEqual({
       ok: true,
+      canManagePlanAccess: false,
       railwayConfigured: true,
       supabaseConfigured: true,
       databaseConnected: true,
@@ -71,6 +79,7 @@ describe('DevController', () => {
 
   it('permite Dev SuperAdmin listado por id', async () => {
     process.env.DEV_SUPER_ADMIN_USER_IDS = 'super-id';
+    process.env.PLAN_ACCESS_OWNER_PROFILE_ID = 'super-id';
     devService.getHealth.mockResolvedValue({ ok: true });
 
     await expect(
@@ -82,6 +91,6 @@ describe('DevController', () => {
           isSuperAdmin: true,
         },
       } as any),
-    ).resolves.toEqual({ ok: true });
+    ).resolves.toEqual({ ok: true, canManagePlanAccess: true });
   });
 });

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -119,6 +120,62 @@ export class PetsController {
     @Headers('x-nextstock-branch-id') selectedBranchId?: string,
   ) {
     return this.petsService.addPhoto(req.user, id, file, selectedBranchId);
+  }
+
+  @Post('pets/:id/photos/batch')
+  @Roles(Role.Admin, Role.Vendedor)
+  @UseGuards(PublicRateLimitGuard)
+  @RateLimit({ max: 20, windowMs: 60_000 })
+  async addPhotosBatch(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-nextstock-branch-id') selectedBranchId?: string,
+  ) {
+    const request = req as Request & {
+      parts(options: object): AsyncIterable<{
+        type: string;
+        fieldname: string;
+        filename: string;
+        mimetype: string;
+        toBuffer(): Promise<Buffer>;
+      }>;
+    };
+    const files: Array<{
+      key: string;
+      file: {
+        buffer: Buffer;
+        size: number;
+        mimetype: string;
+        originalname: string;
+      };
+    }> = [];
+    for await (const part of request.parts({
+      limits: {
+        files: 3,
+        fields: 0,
+        parts: 3,
+        fileSize: Number(process.env.PET_PHOTO_MAX_SIZE_MB || 5) * 1024 * 1024,
+      },
+    })) {
+      if (part.type !== 'file')
+        throw new BadRequestException('Envie somente imagens.');
+      const buffer = await part.toBuffer();
+      files.push({
+        key: part.fieldname,
+        file: {
+          buffer,
+          size: buffer.length,
+          mimetype: part.mimetype,
+          originalname: part.filename,
+        },
+      });
+    }
+    return this.petsService.addPhotosBatch(
+      req.user,
+      id,
+      files,
+      selectedBranchId,
+    );
   }
 
   @Delete('pets/:id/photos/:photoId')

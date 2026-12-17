@@ -103,7 +103,8 @@ async function bootstrap() {
           productTrace.run(trace, done);
         } else done();
       };
-      if (/^\/api\/products(?:\/|\?|$)/.test(request.url)) {
+      if (/^\/api\/(?:products|pets)(?:\/|\?|$)/.test(request.url)
+        || /^\/api\/pet-clients\/[^/?]+\/pets(?:\?|$)/.test(request.url)) {
         productRequestReads.run(new WeakMap(), continueRequest);
       } else continueRequest();
     });
