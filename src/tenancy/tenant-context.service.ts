@@ -94,9 +94,14 @@ export class TenantContextService {
     let contextKind: TenantContext['contextKind'] = 'normal';
 
     if (devAccess && branch) {
-      const workspace = (await this.devWorkspaces.getWorkspaceForBranch(
-        user.id,
-        branch.id,
+      const workspace = (await readOnceInProductRequest(
+        this,
+        user,
+        JSON.stringify(['devWorkspace', user.id, branch.id]),
+        () =>
+          measureProductStage('devWorkspaceLookup', () =>
+            this.devWorkspaces.getWorkspaceForBranch(user.id, branch.id),
+          ),
       )) as { tenantId: string; tenant: { systemType: SystemType } } | null;
 
       if (workspace) {

@@ -131,6 +131,40 @@ describe('PetsService', () => {
     );
   });
 
+  it('returns the inserted pet without relation reads or waiting for usage tracking', async () => {
+    const prisma = prismaMock();
+    const record = jest.fn().mockReturnValue(new Promise(() => undefined));
+    const petClientsService = {
+      resolvePetShopContext: jest.fn().mockResolvedValue(context),
+    };
+    const service = new PetsService(
+      prisma as any,
+      petClientsService as any,
+      {} as any,
+      { record } as any,
+    );
+    const result = await service.create(user(), 'client-1', { name: 'Thor' });
+
+    expect(result.pet.photos).toEqual([]);
+    expect(prisma.petClient.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'client-1',
+        tenantId: 'tenant-pet',
+        branchId: 'branch-pet',
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    expect(prisma.pet.create.mock.calls[0][0]).not.toHaveProperty('include');
+    expect(prisma.pet.findFirst).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'pet_create',
+        dbWriteCount: 1,
+      }),
+    );
+  });
+
   it('impede pet em cliente de outro tenant', async () => {
     const prisma = prismaMock();
     prisma.petClient.findFirst.mockResolvedValueOnce(null);
@@ -143,6 +177,7 @@ describe('PetsService', () => {
     await expect(
       service.create(user(), 'client-other', { name: 'Thor' }),
     ).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.pet.create).not.toHaveBeenCalled();
   });
 
   it('atualiza e deleta pet', async () => {

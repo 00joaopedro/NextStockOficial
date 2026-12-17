@@ -387,6 +387,8 @@
       padding: 0 12px;
     }
 
+    #btnPetDiagnostic[hidden] { display: none; }
+
     .btn:hover {
       opacity: 0.92;
       transform: scale(1.02);
@@ -698,6 +700,7 @@
             </div>
 
             <div class="list-box" id="clientesList"></div>
+            <button type="button" class="btn btn-add" id="btnPetDiagnostic" hidden>Baixar diagnóstico do cadastro Pet</button>
           </section>
 
           <section class="section">
@@ -997,7 +1000,7 @@
   </div>
   <script src="./dist/session-state.js"></script>
   <script src="./Js/agenda-utils.js"></script>
-  <script src="./Js/clientePet.js?v=pet-photo-batch-1"></script>
+  <script src="./Js/clientePet.js?v=pet-registration-1"></script>
   <script type="module" src="./dist/sidebar.js"></script>
 </body>
 </html>

@@ -17,6 +17,7 @@
   const agendamentoList = document.getElementById('agendamentoList');
   const petsGrid = document.getElementById('petsGrid');
   const btnCriarCliente = document.getElementById('btnCriarCliente');
+  const diagnosticButton = document.getElementById('btnPetDiagnostic');
   const btnSalvarCliente = document.getElementById('btnSalvarCliente');
   const btnFecharClienteModal = document.getElementById('btnFecharClienteModal');
   const btnCriarAgendamento = document.getElementById('btnCriarAgendamento');
@@ -71,6 +72,12 @@
   const popupActions = document.getElementById('popupActions');
 
   let clientes = [];
+  let clientListRevision = 0;
+  let searchTimer;
+  let loadedClientSearch = '';
+  let diagnosticEnabled = false;
+  let activeDiagnostic = null;
+  const diagnosticEntries = [];
   let selectedClientId = null;
   let selectedPetId = null;
   let selectedScheduleId = null;
@@ -235,6 +242,8 @@
   }
 
   async function apiFetch(url, options = {}) {
+    const started = performance.now();
+    const diagnostic = activeDiagnostic;
     const headers = {
       ...API_HEADERS,
       ...branchHeader(),
@@ -249,6 +258,20 @@
     const data = contentType.includes('application/json')
       ? await response.json().catch(() => null)
       : null;
+
+    if (url === '/api/auth/profile') {
+      diagnosticEnabled = response.headers.get('x-product-diagnostic') === 'enabled';
+    }
+    const serverTiming = response.headers.get('server-timing');
+    if (diagnostic && diagnostic === activeDiagnostic && serverTiming && options.method) {
+      diagnostic.requests.push({
+        method: options.method || 'GET',
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+        serverTiming,
+        requestId: response.headers.get('x-request-id'),
+      });
+    }
 
     if (!response.ok) {
       const message =
@@ -392,20 +415,36 @@
     });
   }
 
-  async function runMutation({ loading, success, busyLabel }, action) {
+  async function runMutation({ loading, success, busyLabel, diagnostic }, action) {
     if (mutationInFlight) return false;
     mutationInFlight = true;
+    pesquisaCliente.disabled = true;
+    const started = performance.now();
+    if (diagnosticEnabled && diagnostic) {
+      activeDiagnostic = { operation: diagnostic, requests: [], outcome: 'failed' };
+    }
     setMutationBusy(true, busyLabel);
     showAlertPopup('Processando', loading, false);
     try {
       await action();
+      if (activeDiagnostic) activeDiagnostic.outcome = 'success';
       showAlertPopup('Sucesso', success);
       return true;
     } catch (error) {
       showAlertPopup('Erro', error?.message || 'Nao foi possivel concluir a acao.');
       return false;
     } finally {
+      if (activeDiagnostic?.requests.length) {
+        diagnosticEntries.push({
+          ...activeDiagnostic,
+          totalMs: Math.round(performance.now() - started),
+        });
+        if (diagnosticEntries.length > 30) diagnosticEntries.shift();
+        diagnosticButton.hidden = false;
+      }
+      activeDiagnostic = null;
       mutationInFlight = false;
+      pesquisaCliente.disabled = false;
       setMutationBusy(false);
       setWriteControls();
     }
@@ -440,6 +479,7 @@
   }
 
   async function loadClientes(search = pesquisaCliente.value) {
+    const revision = ++clientListRevision;
     clientesList.innerHTML = '<div class="list-empty">Carregando clientes...</div>';
     const params = new URLSearchParams({
       page: '1',
@@ -447,7 +487,15 @@
     });
     if (search?.trim()) params.set('search', search.trim());
 
-    const response = await apiFetch(`/api/pet-clients?${params.toString()}`);
+    let response;
+    try {
+      response = await apiFetch(`/api/pet-clients?${params.toString()}`);
+    } catch (error) {
+      if (revision === clientListRevision) throw error;
+      return;
+    }
+    if (revision !== clientListRevision) return;
+    loadedClientSearch = search?.trim() || '';
     clientes = (response.clients || []).map(normalizeClient);
 
     if (!clientes.some((cliente) => cliente.id === selectedClientId)) {
@@ -520,7 +568,9 @@
         <div class="client-card-title">${escapeHtml(cliente.nomeCompleto)}</div>
         <div class="client-card-sub">Telefone: ${escapeHtml(cliente.telefone || 'Nao informado')}</div>
       `;
-      div.addEventListener('click', () => selectClient(cliente.id));
+      div.addEventListener('click', () => {
+        if (!mutationInFlight) selectClient(cliente.id);
+      });
       clientesList.appendChild(div);
     });
   }
@@ -534,6 +584,7 @@
     renderPets();
     fillAnimalSelect();
     if (shouldLoadAppointments) await loadAgendamentos();
+    else renderAgendamentos();
   }
 
   function fillClientProfile() {
@@ -681,15 +732,22 @@
       loading: 'Criando perfil do cliente...',
       success: 'Cliente criado com sucesso.',
       busyLabel: 'Criando...',
+      diagnostic: 'client-create',
     }, async () => {
       const response = await apiFetch('/api/pet-clients', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      selectedClientId = response.client.id;
+      // A new client has no appointments or animals. Use the persisted response
+      // and invalidate any older list request that could overwrite it.
+      clearTimeout(searchTimer);
+      clientListRevision++;
+      pesquisaCliente.value = loadedClientSearch;
+      const cliente = normalizeClient(response.client);
+      clientes = [cliente, ...clientes.filter(item => item.id !== cliente.id)].slice(0, 100);
       closeClienteModal();
-      await loadClientes();
+      await selectClient(cliente.id, false);
     });
   }
 
@@ -1096,6 +1154,7 @@
       loading: creating ? 'Criando perfil do animal...' : 'Salvando perfil do animal...',
       success: creating ? 'Animal cadastrado com sucesso.' : 'Dados do animal atualizados com sucesso.',
       busyLabel: creating ? 'Criando...' : 'Salvando...',
+      diagnostic: creating ? 'pet-create' : 'pet-update',
     }, async () => {
       const response = await measureAnimalRequest('nextstock:pet:save', () => apiFetch(url, {
         method: creating ? 'POST' : 'PATCH',
@@ -1297,10 +1356,21 @@
   }
 
   function bindEvents() {
-    let searchTimer;
+    diagnosticButton.addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify({ version: 1, entries: diagnosticEntries }, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'diagnostico-cadastro-pet.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
     pesquisaCliente.addEventListener('input', () => {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => {
+        if (mutationInFlight) return;
         loadClientes(pesquisaCliente.value).catch((error) => showAlertPopup('Erro', error.message));
       }, 300);
     });

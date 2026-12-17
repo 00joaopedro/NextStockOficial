@@ -89,6 +89,59 @@ suite('pet photo batch with PostgreSQL', () => {
     };
   }
 
+  it('cria cliente e animal no escopo correto e disponibiliza ambos para a Agenda', async () => {
+    const { user, tenant, branch } = await fixture();
+    const { client } = await clients.create(user, {
+      name: 'Novo tutor',
+      phone: '1234',
+    });
+    expect(client).toMatchObject({
+      tenantId: tenant.id,
+      branchId: branch.id,
+      pets: [],
+    });
+    expect(typeof client.id).toBe('string');
+    const clientId = String(client.id);
+    const { pet } = await service.create(user, clientId, {
+      name: 'Novo animal',
+    });
+    expect(pet).toMatchObject({
+      tenantId: tenant.id,
+      branchId: branch.id,
+      clientId: client.id,
+      photos: [],
+    });
+    const list = await clients.findAll(user, { page: 1, pageSize: 100 });
+    expect(list.clients).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: client.id,
+          pets: expect.arrayContaining([
+            expect.objectContaining({ id: pet.id }),
+          ]),
+        }),
+      ]),
+    );
+
+    const other = await fixture();
+    const otherBranch = await createBranch(db, tenant);
+    const preview = await fixture(SystemMode.visualizacao);
+    const standard = await fixture(SystemMode.padrao, SystemType.padrao);
+    await expect(
+      service.create(other.user, clientId, { name: 'Invalido' }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      clients.create(user, { name: 'Invalido', phone: '1234' }, otherBranch.id),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      clients.create(preview.user, { name: 'Invalido', phone: '1234' }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      clients.create(standard.user, { name: 'Invalido', phone: '1234' }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(await db.pet.count({ where: { clientId } })).toBe(1);
+  });
+
   it('vincula o animal ao cliente, preserva sucessos, refaz pendências e permite repor a foto removida', async () => {
     const { user, client } = await fixture();
     const { pet } = await service.create(user, client.id, { name: 'Thor' });

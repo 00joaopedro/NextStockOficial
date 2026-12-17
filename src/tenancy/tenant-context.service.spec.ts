@@ -163,6 +163,43 @@ describe('TenantContextService', () => {
       );
     });
   });
+  it('reuses validated Dev workspace reads only inside the same request', async () => {
+    process.env.DEV_SUPER_ADMIN_EMAILS = 'dev@test.com';
+    const devWorkspaces = devWorkspacesMock('branch-b');
+    const service = new TenantContextService(
+      prismaMock() as any,
+      devWorkspaces as any,
+    );
+    const principal = user({
+      email: 'dev@test.com',
+      role: Role.superAdmin,
+      roles: [Role.superAdmin],
+      isSuperAdmin: true,
+    });
+    const options = {
+      selectedBranchId: 'branch-b',
+      expectedSystemType: SystemType.petshop,
+    };
+    await productRequestReads.run(new WeakMap(), async () => {
+      await service.resolve(principal, options);
+      await service.resolve(principal, { ...options, writable: true });
+      expect(devWorkspaces.getWorkspaceForBranch).toHaveBeenCalledTimes(1);
+      await expect(
+        service.resolve(principal, {
+          ...options,
+          expectedSystemType: SystemType.padrao,
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+    devWorkspaces.getWorkspaceForBranch.mockResolvedValueOnce(null);
+    await productRequestReads.run(new WeakMap(), async () => {
+      await expect(service.resolve(principal, options)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+    expect(devWorkspaces.getWorkspaceForBranch).toHaveBeenCalledTimes(2);
+  });
+
   it('blocks preview writes after a read in the same request', async () => {
     const prisma = prismaMock();
     prisma.branch.findFirst.mockResolvedValue({
