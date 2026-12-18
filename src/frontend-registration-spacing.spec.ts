@@ -37,7 +37,7 @@ describe('registration fields preserve spaces while typing', () => {
     const clientePet = readPublicScript('Js/clientePet.js');
 
     expect(clientePet).toContain('name: perfilClienteNome.value.trim()');
-    expect(clientePet).toContain('name: clienteNomeCompleto.value.trim()');
+    expect(clientePet).not.toContain('clienteNomeCompleto');
     expect(clientePet).toContain('name: animalNome.value.trim()');
   });
 });

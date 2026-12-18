@@ -42,8 +42,8 @@ it('retries only pending photos against the persisted animal and keeps the selec
     editingPetId: null,
     currentPhotos: [],
     selectedPetId: null,
-    selectedClientId: 'selected',
-    clientes: [{ id: 'selected', animais: [] }],
+    selectedClient: { id: 'selected', animais: [] },
+    findClient: () => ctx.selectedClient,
     getAnimalFormData: () => ({ name: 'Thor' }),
     modalTitle: { textContent: '' },
     pendingPhotoFiles: ['a', 'b', 'c'].map((key) => ({

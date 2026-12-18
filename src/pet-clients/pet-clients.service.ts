@@ -1,3 +1,4 @@
+import { measureProductStage } from '../observability/product-diagnostic';
 import {
   BadRequestException,
   ForbiddenException,
@@ -187,24 +188,27 @@ export class PetClientsService {
     dto: CreatePetClientDto,
     selectedBranchId?: string,
   ) {
-    const context = await this.resolvePetShopContext(user, selectedBranchId, true);
+    const context = await measureProductStage('petClientContext', () =>
+      this.resolvePetShopContext(user, selectedBranchId, true),
+    );
 
-    const client = await this.prisma.petClient.create({
-      data: {
-        tenantId: context.tenantId,
-        branchId: context.branchId,
-        ...this.buildCreateData(dto),
-      },
-      include: {
-        pets: { include: { photos: true } },
-      },
-    });
+    const client = await measureProductStage('petClientWrite', () =>
+      this.prisma.petClient.create({
+        data: {
+          tenantId: context.tenantId,
+          branchId: context.branchId,
+          ...this.buildCreateData(dto),
+        },
+      }),
+    );
 
-    await this.recordUsage(user, 'pet_client_create', 0, 1, { clientId: client.id });
+    void this.recordUsage(user, 'pet_client_create', 0, 1, {
+      clientId: client.id,
+    }).catch(() => undefined);
 
     return {
       ok: true,
-      client: await this.formatClient(client),
+      client: await this.formatClient({ ...client, pets: [] }),
     };
   }
 

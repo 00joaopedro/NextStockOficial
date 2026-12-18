@@ -173,6 +173,29 @@ describe('PetClientsService', () => {
     );
   });
 
+  it('returns the inserted client without relation reads or waiting for usage tracking', async () => {
+    const prisma = prismaMock();
+    const record = jest.fn().mockReturnValue(new Promise(() => undefined));
+    const service = new PetClientsService(prisma as any, { record } as any);
+    const result = await service.create(user(), {
+      name: 'Maria',
+      phone: '999',
+    });
+
+    expect(result.client.pets).toEqual([]);
+    expect(prisma.petClient.create.mock.calls[0][0]).not.toHaveProperty(
+      'include',
+    );
+    expect(prisma.petClient.findMany).not.toHaveBeenCalled();
+    expect(prisma.petClient.findFirst).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'pet_client_create',
+        dbWriteCount: 1,
+      }),
+    );
+  });
+
   it('lista clientes apenas do tenant autenticado', async () => {
     const prisma = prismaMock();
     const service = new PetClientsService(prisma as any);
