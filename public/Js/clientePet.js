@@ -18,8 +18,6 @@
   const petsGrid = document.getElementById('petsGrid');
   const btnCriarCliente = document.getElementById('btnCriarCliente');
   const diagnosticButton = document.getElementById('btnPetDiagnostic');
-  const btnSalvarCliente = document.getElementById('btnSalvarCliente');
-  const btnFecharClienteModal = document.getElementById('btnFecharClienteModal');
   const btnCriarAgendamento = document.getElementById('btnCriarAgendamento');
   const btnAtualizarAgendamento = document.getElementById('btnAtualizarAgendamento');
   const btnApagarAgendamento = document.getElementById('btnApagarAgendamento');
@@ -31,18 +29,10 @@
   const btnFecharModal = document.getElementById('btnFecharModal');
   const btnSalvarAnimal = document.getElementById('btnSalvarAnimal');
   const btnHabilitarEdicao = document.getElementById('btnHabilitarEdicao');
-  const clienteModal = document.getElementById('clienteModal');
   const agendamentoModal = document.getElementById('agendamentoModal');
   const agendamentoModalTitle = document.getElementById('agendamentoModalTitle');
   const btnSalvarAgendamento = document.getElementById('btnSalvarAgendamento');
   const btnFecharAgendamentoModal = document.getElementById('btnFecharAgendamentoModal');
-  const clienteNomeCompleto = document.getElementById('clienteNomeCompleto');
-  const clienteTelefone = document.getElementById('clienteTelefone');
-  const clienteBairro = document.getElementById('clienteBairro');
-  const clienteRua = document.getElementById('clienteRua');
-  const clienteCep = document.getElementById('clienteCep');
-  const clienteBloco = document.getElementById('clienteBloco');
-  const clienteNumeroCasa = document.getElementById('clienteNumeroCasa');
   const agDia = document.getElementById('agDia');
   const agMes = document.getElementById('agMes');
   const agAno = document.getElementById('agAno');
@@ -78,7 +68,14 @@
   let diagnosticEnabled = false;
   let activeDiagnostic = null;
   const diagnosticEntries = [];
-  let selectedClientId = null;
+  const clientProfileFields = [
+    perfilClienteNome, perfilClienteTelefone, perfilClienteBairro,
+    perfilClienteRua, perfilClienteCep, perfilClienteBloco, perfilClienteNumeroCasa,
+  ];
+  let clientFormBaseline = clientProfileFields.map(field => field.value);
+  let selectedClient = null;
+  let creatingClient = false;
+  let appointmentListRevision = 0;
   let selectedPetId = null;
   let selectedScheduleId = null;
   let editingPetId = null;
@@ -371,23 +368,33 @@
       btnAdicionarAnimal,
       btnAtualizarAnimal,
       btnApagarAnimal,
-      btnSalvarCliente,
       btnSalvarAgendamento,
       btnSalvarAnimal,
       btnHabilitarEdicao,
       animalFotos,
+      ...clientProfileFields,
     ].forEach((element) => {
       if (element) element.disabled = disabled;
     });
   }
 
   function setWriteControls() {
-    disableWriteButtons(!authContext.isReady || authContext.isPreview);
+    const disabled = !authContext.isReady || authContext.isPreview || mutationInFlight;
+    disableWriteButtons(disabled);
+    const hasClient = Boolean(selectedClient);
+    btnSalvarPerfilCliente.disabled = disabled || (!hasClient && !creatingClient);
+    clientProfileFields.forEach(field => {
+      field.disabled = disabled || (!hasClient && !creatingClient);
+    });
+    [
+      btnAtualizarPerfilCliente, btnApagarPerfilCliente,
+      btnCriarAgendamento, btnAtualizarAgendamento, btnApagarAgendamento,
+      btnAdicionarAnimal, btnAtualizarAnimal, btnApagarAnimal,
+    ].forEach(button => { button.disabled = disabled || !hasClient; });
   }
 
   const mutationControls = [
     btnCriarCliente,
-    btnSalvarCliente,
     btnSalvarPerfilCliente,
     btnAtualizarPerfilCliente,
     btnApagarPerfilCliente,
@@ -405,7 +412,7 @@
       }
       button.disabled = busy || button.disabled;
       button.setAttribute('aria-busy', busy ? 'true' : 'false');
-      if (busy && label && (button === btnSalvarCliente || button === btnSalvarPerfilCliente || button === btnSalvarAnimal || button === btnApagarPerfilCliente || button === btnApagarAnimal)) {
+      if (busy && label && (button === btnSalvarPerfilCliente || button === btnSalvarAnimal || button === btnApagarPerfilCliente || button === btnApagarAnimal)) {
         button.textContent = label;
       }
       if (!busy && button.dataset.originalText) {
@@ -424,6 +431,7 @@
       activeDiagnostic = { operation: diagnostic, requests: [], outcome: 'failed' };
     }
     setMutationBusy(true, busyLabel);
+    setWriteControls();
     showAlertPopup('Processando', loading, false);
     try {
       await action();
@@ -475,7 +483,19 @@
   }
 
   function getSelectedClient() {
-    return clientes.find((cliente) => cliente.id === selectedClientId) || null;
+    return selectedClient;
+  }
+
+  function findClient(clientId) {
+    return selectedClient?.id === clientId
+      ? selectedClient
+      : clientes.find(cliente => cliente.id === clientId);
+  }
+
+  function invalidateClientList() {
+    clearTimeout(searchTimer);
+    clientListRevision++;
+    pesquisaCliente.value = loadedClientSearch;
   }
 
   async function loadClientes(search = pesquisaCliente.value) {
@@ -496,14 +516,12 @@
     }
     if (revision !== clientListRevision) return;
     loadedClientSearch = search?.trim() || '';
-    clientes = (response.clients || []).map(normalizeClient);
+    clientes = (response.clients || []).map(client =>
+      selectedClient?.id === client.id ? selectedClient : normalizeClient(client),
+    );
 
-    if (!clientes.some((cliente) => cliente.id === selectedClientId)) {
-      selectedClientId = clientes[0]?.id || null;
-    }
-
+    // Searching updates the list only; the active form may contain unsaved edits.
     renderClientes();
-    await selectClient(selectedClientId, true);
   }
 
   function normalizeClient(client) {
@@ -555,36 +573,59 @@
 
     if (!clientes.length) {
       clientesList.innerHTML = '<div class="list-empty">Nenhum cliente encontrado.</div>';
-      clearClientProfile();
-      renderAgendamentos();
-      renderPets();
       return;
     }
 
     clientes.forEach((cliente) => {
       const div = document.createElement('div');
-      div.className = 'list-item' + (cliente.id === selectedClientId ? ' active' : '');
+      div.className = 'list-item' + (cliente.id === selectedClient?.id ? ' active' : '');
       div.innerHTML = `
         <div class="client-card-title">${escapeHtml(cliente.nomeCompleto)}</div>
         <div class="client-card-sub">Telefone: ${escapeHtml(cliente.telefone || 'Nao informado')}</div>
       `;
       div.addEventListener('click', () => {
-        if (!mutationInFlight) selectClient(cliente.id);
+        if (mutationInFlight || cliente.id === selectedClient?.id) return;
+        confirmDiscardClientChanges(() => selectClient(cliente.id));
       });
       clientesList.appendChild(div);
     });
   }
 
-  async function selectClient(clientId, shouldLoadAppointments = true) {
-    selectedClientId = clientId || null;
+  async function selectClient(clientId, shouldLoadAppointments = true, createNew = false) {
+    selectedClient = clientes.find(cliente => cliente.id === clientId) || null;
+    creatingClient = createNew;
+    appointmentListRevision++;
     selectedPetId = null;
     selectedScheduleId = null;
     renderClientes();
     fillClientProfile();
     renderPets();
     fillAnimalSelect();
-    if (shouldLoadAppointments) await loadAgendamentos();
-    else renderAgendamentos();
+    setWriteControls();
+    if (selectedClient && shouldLoadAppointments) {
+      try {
+        await loadAgendamentos();
+      } catch (error) {
+        showAlertPopup('Erro', error.message);
+      }
+    } else renderAgendamentos();
+  }
+
+  function confirmDiscardClientChanges(action) {
+    const dirty = clientProfileFields.some((field, index) => field.value !== clientFormBaseline[index]);
+    if (dirty) {
+      showConfirmPopup('Descartar alterações?', 'Os dados não salvos serão perdidos. Deseja continuar?', action);
+    } else {
+      return action();
+    }
+  }
+
+  function startNewClient() {
+    if (mutationInFlight || !ensureCanWrite()) return;
+    return confirmDiscardClientChanges(async () => {
+      await selectClient(null, false, true);
+      perfilClienteNome.focus();
+    });
   }
 
   function fillClientProfile() {
@@ -602,20 +643,12 @@
     perfilClienteCep.value = cliente.endereco?.cep || '';
     perfilClienteBloco.value = cliente.endereco?.bloco || '';
     perfilClienteNumeroCasa.value = cliente.endereco?.numeroCasa || '';
+    clientFormBaseline = clientProfileFields.map(field => field.value);
   }
 
   function clearClientProfile() {
-    [
-      perfilClienteNome,
-      perfilClienteTelefone,
-      perfilClienteBairro,
-      perfilClienteRua,
-      perfilClienteCep,
-      perfilClienteBloco,
-      perfilClienteNumeroCasa,
-    ].forEach((field) => {
-      field.value = '';
-    });
+    clientProfileFields.forEach(field => { field.value = ''; });
+    clientFormBaseline = clientProfileFields.map(field => field.value);
   }
 
   function clientPayloadFromProfile() {
@@ -632,22 +665,9 @@
     };
   }
 
-  function clientPayloadFromModal() {
-    return {
-      name: clienteNomeCompleto.value.trim(),
-      phone: clienteTelefone.value.trim(),
-      address: {
-        bairro: clienteBairro.value.trim(),
-        rua: clienteRua.value.trim(),
-        cep: clienteCep.value.trim(),
-        bloco: clienteBloco.value.trim(),
-        numeroCasa: clienteNumeroCasa.value.trim(),
-      },
-    };
-  }
-
   async function saveClientProfile() {
-    if (!ensureCanWrite()) return;
+    if (!ensureCanWrite() || mutationInFlight) return;
+    if (creatingClient) return saveCliente();
     const cliente = getSelectedClient();
     if (!cliente) {
       showAlertPopup('Aviso', 'Selecione um cliente.');
@@ -663,17 +683,26 @@
       success: 'Perfil do cliente salvo com sucesso.',
       busyLabel: 'Salvando...',
     }, async () => {
-      await apiFetch(`/api/pet-clients/${cliente.id}`, {
+      const response = await apiFetch(`/api/pet-clients/${cliente.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      await loadClientes();
+      invalidateClientList();
+      const saved = normalizeClient(response.client);
+      saved.agendamentos = cliente.agendamentos;
+      Object.assign(cliente, saved);
+      clientes = clientes.map(item => item.id === cliente.id ? cliente : item);
+      fillClientProfile();
+      renderClientes();
+      renderPets();
+      fillAnimalSelect();
+      renderAgendamentos();
     });
   }
 
   function updateClientProfile() {
-    if (!ensureCanWrite()) return;
+    if (!ensureCanWrite() || !getSelectedClient()) return;
     showConfirmPopup('Atualizar cliente', 'Deseja atualizar os dados deste cliente?', saveClientProfile);
   }
 
@@ -690,40 +719,15 @@
       busyLabel: 'Apagando...',
     }, async () => {
       await apiFetch(`/api/pet-clients/${cliente.id}`, { method: 'DELETE' });
-      selectedClientId = null;
-      selectedPetId = null;
-      await loadClientes();
+      invalidateClientList();
+      clientes = clientes.filter(item => item.id !== cliente.id);
+      await selectClient(null, false);
     }));
   }
 
-  function openClienteModal() {
-    if (!ensureCanWrite()) return;
-    resetClienteForm();
-    clienteModal.classList.add('active');
-  }
-
-  function closeClienteModal() {
-    clienteModal.classList.remove('active');
-    resetClienteForm();
-  }
-
-  function resetClienteForm() {
-    [
-      clienteNomeCompleto,
-      clienteTelefone,
-      clienteBairro,
-      clienteRua,
-      clienteCep,
-      clienteBloco,
-      clienteNumeroCasa,
-    ].forEach((field) => {
-      field.value = '';
-    });
-  }
-
   async function saveCliente() {
-    if (!ensureCanWrite()) return;
-    const payload = clientPayloadFromModal();
+    if (!ensureCanWrite() || !creatingClient || mutationInFlight) return;
+    const payload = clientPayloadFromProfile();
     if (!payload.name || !payload.phone) {
       showAlertPopup('Aviso', 'Preencha nome completo e numero de telefone.');
       return;
@@ -741,18 +745,16 @@
       });
       // A new client has no appointments or animals. Use the persisted response
       // and invalidate any older list request that could overwrite it.
-      clearTimeout(searchTimer);
-      clientListRevision++;
-      pesquisaCliente.value = loadedClientSearch;
+      invalidateClientList();
       const cliente = normalizeClient(response.client);
       clientes = [cliente, ...clientes.filter(item => item.id !== cliente.id)].slice(0, 100);
-      closeClienteModal();
       await selectClient(cliente.id, false);
     });
   }
 
   async function loadAgendamentos() {
     const cliente = getSelectedClient();
+    const revision = ++appointmentListRevision;
     agendamentoList.innerHTML = '<div class="list-empty">Carregando agendamentos...</div>';
     if (!cliente) {
       renderAgendamentos();
@@ -763,7 +765,14 @@
       page: '1',
       pageSize: '100',
     });
-    const response = await apiFetch(`/api/agenda-pet?${params.toString()}`);
+    let response;
+    try {
+      response = await apiFetch(`/api/agenda-pet?${params.toString()}`);
+    } catch (error) {
+      if (revision === appointmentListRevision && getSelectedClient() === cliente) throw error;
+      return;
+    }
+    if (revision !== appointmentListRevision || getSelectedClient() !== cliente) return;
     cliente.agendamentos = (response.items || response.data || [])
       .map(normalizeAppointment)
       .filter((item) => !item.deletedAt);
@@ -791,7 +800,9 @@
     const cliente = getSelectedClient();
 
     if (!cliente || !cliente.agendamentos.length) {
-      agendamentoList.innerHTML = '<div class="list-empty">Este cliente nao possui agendamentos.</div>';
+      agendamentoList.innerHTML = cliente
+        ? '<div class="list-empty">Este cliente nao possui agendamentos.</div>'
+        : '<div class="list-empty">Selecione um cliente para consultar agendamentos.</div>';
       return;
     }
 
@@ -828,7 +839,9 @@
     const cliente = getSelectedClient();
 
     if (!cliente || !cliente.animais.length) {
-      petsGrid.innerHTML = '<div class="list-empty">Nenhum animal cadastrado para este cliente.</div>';
+      petsGrid.innerHTML = cliente
+        ? '<div class="list-empty">Nenhum animal cadastrado para este cliente.</div>'
+        : '<div class="list-empty">Selecione um cliente para consultar animais.</div>';
       return;
     }
 
@@ -1117,13 +1130,13 @@
   }
 
   function updateAnimalInClient(clientId, pet) {
-    const cliente = clientes.find(item => item.id === clientId);
+    const cliente = findClient(clientId);
     if (!cliente) return;
     const animal = normalizePet(pet);
     const index = cliente.animais.findIndex(item => item.id === animal.id);
     if (index < 0) cliente.animais.unshift(animal);
     else cliente.animais[index] = animal;
-    if (selectedClientId === clientId) {
+    if (selectedClient?.id === clientId) {
       selectedPetId = animal.id;
       renderPets();
       fillAnimalSelect();
@@ -1218,7 +1231,9 @@
     }, async () => {
       await apiFetch(`/api/pets/${pet.id}`, { method: 'DELETE' });
       selectedPetId = null;
-      await loadClientes();
+      cliente.animais = cliente.animais.filter(item => item.id !== pet.id);
+      renderPets();
+      fillAnimalSelect();
       await loadAgendamentos();
     }));
   }
@@ -1274,7 +1289,7 @@
           await runMutation({ loading: 'Removendo foto…', success: 'Foto removida.' }, async () => {
             await apiFetch(`/api/pets/${editingPetId}/photos/${photo.id}`, { method: 'DELETE' });
             currentPhotos = currentPhotos.filter(item => item.id !== photo.id);
-            const animal = clientes.find(item => item.id === modalClientId)?.animais.find(item => item.id === editingPetId);
+            const animal = findClient(modalClientId)?.animais.find(item => item.id === editingPetId);
             if (animal) animal.fotos = [...currentPhotos];
             renderPets();
           });
@@ -1374,9 +1389,7 @@
         loadClientes(pesquisaCliente.value).catch((error) => showAlertPopup('Erro', error.message));
       }, 300);
     });
-    btnCriarCliente.addEventListener('click', openClienteModal);
-    btnFecharClienteModal.addEventListener('click', closeClienteModal);
-    btnSalvarCliente.addEventListener('click', () => showConfirmPopup('Salvar cliente', 'Deseja salvar este cliente?', saveCliente));
+    btnCriarCliente.addEventListener('click', startNewClient);
     btnSalvarPerfilCliente.addEventListener('click', () => showConfirmPopup('Salvar perfil', 'Deseja salvar o perfil deste cliente?', saveClientProfile));
     btnAtualizarPerfilCliente.addEventListener('click', updateClientProfile);
     btnApagarPerfilCliente.addEventListener('click', deleteClientProfile);
@@ -1407,9 +1420,6 @@
     animalModal.addEventListener('click', (event) => {
       if (event.target === animalModal) closeAnimalModal();
     });
-    clienteModal.addEventListener('click', (event) => {
-      if (event.target === clienteModal) closeClienteModal();
-    });
     agendamentoModal.addEventListener('click', (event) => {
       if (event.target === agendamentoModal) closeAgendamentoModal();
     });
@@ -1426,6 +1436,7 @@
     try {
       const canLoad = await loadAuthContext();
       if (canLoad) {
+        await selectClient(null, false);
         await loadClientes();
         setWriteControls();
       }

@@ -25,13 +25,21 @@ describe('clientePet.html production wiring', () => {
     expect(html).toContain('./Js/clientePet.js');
   });
 
+  it('tem apenas um botão Novo e reutiliza o formulário do perfil', () => {
+    expect(html.match(/id="btnCriarCliente"/g)).toHaveLength(1);
+    expect(html).toContain('id="btnCriarCliente">Novo</button>');
+    expect(html).not.toContain('id="clienteModal"');
+    expect(html).not.toContain('id="btnSalvarCliente"');
+    expect(script).toContain('await selectClient(null, false);');
+  });
+
   it('usa APIs reais de clientes, pets, agenda e upload multipart', () => {
     expect(script).toContain('/api/auth/profile');
     expect(script).toContain('/api/system/context');
     expect(script).toContain('/api/pet-clients');
     expect(script).toContain('/api/pets/${petId}/photos/batch');
     expect(script).toContain('new FormData()');
-    expect(script).toContain("formData.append(key, file, file.name)");
+    expect(script).toContain('formData.append(key, file, file.name)');
     expect(script).toContain("!file.type.startsWith('image/')");
     expect(script).not.toContain('file.size > 5 * 1024 * 1024');
   });

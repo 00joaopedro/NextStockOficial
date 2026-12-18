@@ -696,7 +696,7 @@
 
             <div class="search-row">
               <input type="text" id="pesquisaCliente" placeholder="Pesquisar cliente por nome ou telefone">
-              <button type="button" class="btn btn-add" id="btnCriarCliente">Criar Perfil</button>
+              <button type="button" class="btn btn-add" id="btnCriarCliente">Novo</button>
             </div>
 
             <div class="list-box" id="clientesList"></div>
@@ -710,12 +710,12 @@
               <div class="grid-2">
                 <div class="form-group full-width">
                   <label for="perfilClienteNome">Nome Completo</label>
-                  <input type="text" id="perfilClienteNome" placeholder="Selecione ou crie um cliente">
+                  <input type="text" id="perfilClienteNome" maxlength="120" placeholder="Selecione ou crie um cliente">
                 </div>
 
                 <div class="form-group">
                   <label for="perfilClienteTelefone">Número de Telefone</label>
-                  <input type="text" id="perfilClienteTelefone" placeholder="Digite o telefone">
+                  <input type="text" id="perfilClienteTelefone" maxlength="25" placeholder="Digite o telefone">
                 </div>
               </div>
 
@@ -724,29 +724,29 @@
               <div class="grid-2">
                 <div class="form-group">
                   <label for="perfilClienteBairro">Bairro</label>
-                  <input type="text" id="perfilClienteBairro" placeholder="Digite o bairro">
+                  <input type="text" id="perfilClienteBairro" maxlength="80" placeholder="Digite o bairro">
                 </div>
 
                 <div class="form-group">
                   <label for="perfilClienteRua">Rua</label>
-                  <input type="text" id="perfilClienteRua" placeholder="Digite a rua">
+                  <input type="text" id="perfilClienteRua" maxlength="120" placeholder="Digite a rua">
                 </div>
               </div>
 
               <div class="grid-3">
                 <div class="form-group">
                   <label for="perfilClienteCep">CEP</label>
-                  <input type="text" id="perfilClienteCep" placeholder="Ex: 66000-000">
+                  <input type="text" id="perfilClienteCep" maxlength="20" placeholder="Ex: 66000-000">
                 </div>
 
                 <div class="form-group">
                   <label for="perfilClienteBloco">Bloco</label>
-                  <input type="text" id="perfilClienteBloco" placeholder="Digite o bloco">
+                  <input type="text" id="perfilClienteBloco" maxlength="40" placeholder="Digite o bloco">
                 </div>
 
                 <div class="form-group">
                   <label for="perfilClienteNumeroCasa">Número da Casa</label>
-                  <input type="text" id="perfilClienteNumeroCasa" placeholder="Ex: 123">
+                  <input type="text" id="perfilClienteNumeroCasa" maxlength="20" placeholder="Ex: 123">
                 </div>
               </div>
 
@@ -873,62 +873,6 @@
     </div>
   </div>
 
-  <div class="modal-overlay" id="clienteModal">
-    <div class="modal-box small">
-      <div class="modal-title">Criar Cliente</div>
-
-      <div class="modal-content">
-        <div class="grid-2">
-          <div class="form-group full-width">
-            <label for="clienteNomeCompleto">Nome Completo</label>
-            <input type="text" id="clienteNomeCompleto" maxlength="120" placeholder="Digite o nome completo">
-          </div>
-
-          <div class="form-group">
-            <label for="clienteTelefone">Número de Telefone</label>
-            <input type="text" id="clienteTelefone" maxlength="25" placeholder="Ex: (91) 99999-9999">
-          </div>
-        </div>
-
-        <div class="section-title">Residência (Opcional)</div>
-
-        <div class="grid-2">
-          <div class="form-group">
-            <label for="clienteBairro">Bairro</label>
-            <input type="text" id="clienteBairro" maxlength="80" placeholder="Digite o bairro">
-          </div>
-
-          <div class="form-group">
-            <label for="clienteRua">Rua</label>
-            <input type="text" id="clienteRua" maxlength="120" placeholder="Digite a rua">
-          </div>
-        </div>
-
-        <div class="grid-3">
-          <div class="form-group">
-            <label for="clienteCep">CEP</label>
-            <input type="text" id="clienteCep" maxlength="20" placeholder="Ex: 66000-000">
-          </div>
-
-          <div class="form-group">
-            <label for="clienteBloco">Bloco</label>
-            <input type="text" id="clienteBloco" maxlength="40" placeholder="Digite o bloco">
-          </div>
-
-          <div class="form-group">
-            <label for="clienteNumeroCasa">Número da Casa</label>
-            <input type="text" id="clienteNumeroCasa" maxlength="20" placeholder="Ex: 123">
-          </div>
-        </div>
-      </div>
-
-      <div class="modal-actions">
-        <button type="button" class="btn btn-save" id="btnSalvarCliente">Salvar</button>
-        <button type="button" class="btn btn-cancel" id="btnFecharClienteModal">Fechar</button>
-      </div>
-    </div>
-  </div>
-
   <div class="modal-overlay" id="agendamentoModal">
     <div class="modal-box small">
       <div class="modal-title" id="agendamentoModalTitle">Criar Agendamento</div>
@@ -1000,7 +944,7 @@
   </div>
   <script src="./dist/session-state.js"></script>
   <script src="./Js/agenda-utils.js"></script>
-  <script src="./Js/clientePet.js?v=pet-registration-1"></script>
+  <script src="./Js/clientePet.js?v=pet-registration-2"></script>
   <script type="module" src="./dist/sidebar.js"></script>
 </body>
 </html>
