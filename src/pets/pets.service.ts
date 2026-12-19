@@ -86,28 +86,36 @@ export class PetsService {
     dto: CreatePetDto,
     selectedBranchId?: string,
   ) {
-    const context = await this.petClientsService.resolvePetShopContext(
-      user,
-      selectedBranchId,
-      true,
+    const context = await measureProductStage('petContext', () =>
+      this.petClientsService.resolvePetShopContext(
+        user,
+        selectedBranchId,
+        true,
+      ),
     );
-    await this.assertClient(context.tenantId, context.branchId, clientId);
+    await measureProductStage('petClientLookup', () =>
+      this.assertClient(context.tenantId, context.branchId, clientId),
+    );
 
-    const pet = await this.prisma.pet.create({
-      data: {
-        tenantId: context.tenantId,
-        branchId: context.branchId,
-        clientId,
-        ...this.buildCreateData(dto),
-      },
-      include: { photos: true },
-    });
+    const pet = await measureProductStage('petWrite', () =>
+      this.prisma.pet.create({
+        data: {
+          tenantId: context.tenantId,
+          branchId: context.branchId,
+          clientId,
+          ...this.buildCreateData(dto),
+        },
+      }),
+    );
 
-    await this.recordUsage(user, 'pet_create', 0, 1, { clientId, petId: pet.id });
+    void this.recordUsage(user, 'pet_create', 0, 1, {
+      clientId,
+      petId: pet.id,
+    }).catch(() => undefined);
 
     return {
       ok: true,
-      pet: await this.formatPet(pet),
+      pet: await this.formatPet({ ...pet, photos: [] }),
     };
   }
 
