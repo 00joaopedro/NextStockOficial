@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { Prisma, Role, SystemMode, SystemType } from '@prisma/client';
+import { EmployeeRole, EmployeeStatus, Prisma, Role, SystemMode, SystemType } from '@prisma/client';
 import { AuthService } from './auth.service';
 import { AuthProviderError } from './auth-provider';
 
@@ -586,7 +586,8 @@ describe('AuthService', () => {
   ] as const)('login %s com acesso %s (%s) vai para %s', async (role, allowed, reason, redirectTo) => {
     const prisma = createPrisma();
     const member = { ...profile.memberships[0], role };
-    const account = { ...profile, role, memberships: [member] };
+    const employee = role === Role.Comprador ? { tenantId: tenant.id, branchId: branch.id, employeeRole: EmployeeRole.estoque, status: EmployeeStatus.active, deletedAt: null, dismissalDate: null } : null;
+    const account = { ...profile, role, employee, memberships: [member] };
     prisma.userProfile.findFirst.mockResolvedValue(account);
     const entitlement = { forUser: jest.fn().mockResolvedValue({ allowed, reason }) };
     const service = new AuthService(
@@ -599,6 +600,18 @@ describe('AuthService', () => {
       expect.objectContaining({ role, tenantId: tenant.id }),
       expect.any(Date), branch.id,
     );
+  });
+
+  it('recusa login de Comprador sem funcionário correspondente', async () => {
+    const prisma = createPrisma();
+    prisma.userProfile.findFirst.mockResolvedValue({
+      ...profile, role: Role.Comprador, employee: null,
+      memberships: [{ ...profile.memberships[0], role: Role.Comprador }],
+    });
+    const service = new AuthService(createSupabase(), prisma, createDevWorkspaces());
+    await expect(service.login({ email: profile.email, password: 'Senha123' })).rejects.toMatchObject({ status: 403 });
+    const google = new AuthService(createSupabase(), prisma, createDevWorkspaces(), undefined, undefined, undefined, undefined, { assertSigningConfigured: jest.fn() } as any);
+    await expect(google.assertGoogleLoginEligibility(profile.id)).rejects.toMatchObject({ status: 403 });
   });
 
   it.each([

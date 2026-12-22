@@ -1,6 +1,6 @@
 import { productRequestReads } from './product-request-reads';
 import { ForbiddenException } from '@nestjs/common';
-import { Role, SystemMode, SystemType } from '@prisma/client';
+import { EmployeeRole, EmployeeStatus, Role, SystemMode, SystemType } from '@prisma/client';
 import { TenantContextService } from './tenant-context.service';
 
 function user(overrides: Partial<AuthenticatedUser> = {}): AuthenticatedUser {
@@ -132,6 +132,24 @@ describe('TenantContextService', () => {
   beforeEach(() => {
     process.env.DEV_SUPER_ADMIN_EMAILS = '';
     process.env.DEV_SUPER_ADMIN_USER_IDS = '';
+  });
+
+  it('blocks a standalone buyer in live tenant context and permits only the matching employee', async () => {
+    const prisma = { ...prismaMock(), employee: { findUnique: jest.fn() } };
+    prisma.tenantMember.findFirst.mockResolvedValue({
+      id: 'member-a', role: Role.Comprador, tenantId: 'tenant-a', branchId: 'branch-a',
+      branch: { id: 'branch-a', tenantId: 'tenant-a', isActive: true },
+    });
+    const service = new TenantContextService(prisma as any, devWorkspacesMock() as any);
+    const principal = user({ role: Role.Comprador, roles: [Role.Comprador] });
+    prisma.employee.findUnique.mockResolvedValue(null);
+    await expect(service.resolve(principal)).rejects.toBeInstanceOf(ForbiddenException);
+    const employee = { tenantId: 'tenant-a', branchId: 'branch-a',
+      employeeRole: EmployeeRole.estoque, status: EmployeeStatus.active, deletedAt: null, dismissalDate: null };
+    prisma.employee.findUnique.mockResolvedValue(employee);
+    await expect(service.resolve(principal)).resolves.toMatchObject({ role: Role.Comprador });
+    prisma.employee.findUnique.mockResolvedValue({ ...employee, branchId: 'branch-b' });
+    await expect(service.resolve(principal)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('reuses reads but rechecks stricter permissions and reads revoked membership next request', async () => {

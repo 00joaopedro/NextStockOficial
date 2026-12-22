@@ -32,6 +32,7 @@ import {
 } from '../tenancy/tenant.utils';
 import { UsageService } from '../usage/usage.service';
 import { canAccessDev, isSuperAdmin } from './super-admin.util';
+import { isInternalMembership } from './internal-membership.util';
 import { DevWorkspaceService } from '../tenancy/dev-workspace.service';
 import { BillingEntitlementService } from '../billing/billing-entitlement.service';
 import { SubscriptionsService } from '../billing/subscriptions.service';
@@ -1159,6 +1160,9 @@ export class AuthService {
     }
     const membership = this.chooseMembership(profile);
     if (!membership) {
+      if (profile.memberships.some(item => item.role === Role.Comprador && item.branch?.isActive)) {
+        throw new ForbiddenException('Acesso interno restrito a funcionários autorizados.');
+      }
       throw new ConflictException('Usuario sem empresa/filial vinculada.');
     }
     if (!membership.branchId || !membership.branch?.isActive) {
@@ -1435,6 +1439,9 @@ export class AuthService {
         createdAt: true,
         employee: {
           select: {
+            tenantId: true,
+            branchId: true,
+            employeeRole: true,
             status: true,
             dismissalDate: true,
             deletedAt: true,
@@ -1481,11 +1488,11 @@ export class AuthService {
   private chooseMembership(
     profile: Pick<
       AuthProfileRecord,
-      'memberships' | 'primaryTenantId' | 'tenantId' | 'systemType'
+      'memberships' | 'primaryTenantId' | 'tenantId' | 'systemType' | 'employee'
     >,
   ): AuthMembershipRecord | undefined {
     const memberships = profile.memberships.filter(
-      (membership) => membership.branch?.isActive === true,
+      (membership) => membership.branch?.isActive === true && isInternalMembership(membership, profile.employee),
     );
 
     return (
@@ -1546,7 +1553,7 @@ export class AuthService {
     const hasDevAccess = canAccessDev(profile);
     const membership = this.chooseMembership(profile);
     const branches = profile.memberships
-      .filter((item) => item.branch?.isActive === true)
+      .filter((item) => item.branch?.isActive === true && isInternalMembership(item, profile.employee))
       .map((item) => ({
         id: item.branch!.id,
         name: item.branch!.name,
@@ -1585,6 +1592,9 @@ export class AuthService {
     const membership = this.chooseMembership(profile);
 
     if (!membership) {
+      if (profile.memberships.some(item => item.role === Role.Comprador && item.branch?.isActive)) {
+        throw new ForbiddenException('Acesso interno restrito a funcionários autorizados.');
+      }
       this.logger.warn(
         `LOGIN_MEMBERSHIP_MISSING profile=${profile.id.slice(0, 8)} tenant=${profile.primaryTenantId ?? profile.tenantId ?? 'none'}`,
       );

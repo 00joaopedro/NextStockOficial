@@ -4,6 +4,7 @@ import {
   createBillingPayment,
   createBranch,
   createCheckout,
+  createEmployee,
   createExpense,
   createMembership,
   createOrder,
@@ -68,6 +69,11 @@ describeDatabase('HTTP multi-tenant IDOR/BOLA critical paths', () => {
     await createMembership(prisma, adminA, tenantA, branchA, Role.Admin);
     await createMembership(prisma, sellerA, tenantA, branchA, Role.Vendedor);
     await createMembership(prisma, buyerA, tenantA, branchA, Role.Comprador);
+    await createEmployee(prisma, {
+      profile: buyerA,
+      tenant: tenantA,
+      branch: branchA,
+    });
     for (const [profile, role] of [
       [adminA, Role.Admin],
       [sellerA, Role.Vendedor],
@@ -271,6 +277,27 @@ describeDatabase('HTTP multi-tenant IDOR/BOLA critical paths', () => {
           .send({ reason: 'blocked' })
       ).status,
     ).toBe(403);
+  });
+
+  it('denies private reads for a standalone buyer even with a membership', async () => {
+    const external = await createProfile(prisma!, {
+      role: Role.Comprador,
+      tenantId: tenantA.id,
+    });
+    await createMembership(prisma!, external, tenantA, branchA, Role.Comprador);
+    registerUser({
+      id: external.id,
+      email: external.email,
+      role: Role.Comprador,
+      tenantId: tenantA.id,
+      branchId: branchA.id,
+      systemType: SystemType.padrao,
+      mode: SystemMode.padrao,
+    });
+    const denied = await request(app.getHttpServer())
+      .get('/api/dashboard')
+      .set(auth(external));
+    expect(denied.status).toBe(403);
   });
 
   it('enforces role management boundaries', async () => {

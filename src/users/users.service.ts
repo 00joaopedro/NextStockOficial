@@ -32,7 +32,6 @@ type CreateTenantUserInput = {
 const TENANT_MANAGED_ROLES: Role[] = [
   Role.Admin,
   Role.Vendedor,
-  Role.Comprador,
 ];
 
 @Injectable()
@@ -125,7 +124,7 @@ export class UsersService {
     const email = canonicalizeEmail(input.email);
     const name = this.normalizeName(input.name ?? input.email);
     const password = this.normalizePassword(input.password);
-    const role = this.parseManagedRole(input.role);
+    const role = this.parseManagedRole(input.role, true);
     const tenant = await this.tenantAccess.findTenantOrThrow(context.tenantId);
     const branch = await this.resolveBranch(
       tenant.id,
@@ -787,7 +786,7 @@ export class UsersService {
         throw new BadRequestException('role is required');
       }
 
-      return Role.Comprador;
+      throw new BadRequestException('Cadastre funcionários de estoque pela página Funcionários.');
     }
 
     if (!TENANT_MANAGED_ROLES.includes(role)) {

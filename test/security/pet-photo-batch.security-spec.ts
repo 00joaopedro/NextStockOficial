@@ -142,6 +142,27 @@ suite('pet photo batch with PostgreSQL', () => {
     expect(await db.pet.count({ where: { clientId } })).toBe(1);
   });
 
+  it('lists every active animal after deleting one from a six-pet customer', async () => {
+    const { user, client } = await fixture();
+    for (let i = 0; i < 6; i++) {
+      await service.create(user, client.id, { name: `Animal ${i}` });
+    }
+    const summary = await clients.findAll(user, { page: 1, pageSize: 100 });
+    const listed = summary.clients.find((item) => item.id === client.id);
+    expect(listed?.pets).toHaveLength(5);
+    const full = await service.listByClient(user, client.id);
+    expect(full.pets).toHaveLength(6);
+    const deletedId = String(full.pets[0].id);
+    await service.remove(user, deletedId);
+    const remaining = await service.listByClient(user, client.id);
+    expect(remaining.pets).toHaveLength(5);
+    expect(remaining.pets.map((pet) => pet.id)).not.toContain(deletedId);
+    const another = await fixture();
+    await expect(
+      service.listByClient(another.user, client.id),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
   it('vincula o animal ao cliente, preserva sucessos, refaz pendências e permite repor a foto removida', async () => {
     const { user, client } = await fixture();
     const { pet } = await service.create(user, client.id, { name: 'Thor' });
