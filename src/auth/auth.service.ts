@@ -598,6 +598,7 @@ export class AuthService {
       dbWriteCount: 1,
     });
 
+    const initialAccess = await this.resolveInitialAccess(user);
     return {
       accessToken,
       refreshToken: authSession.refreshToken,
@@ -610,7 +611,7 @@ export class AuthService {
           systemType: result.tenant.systemType,
         },
         selectedBranch,
-        redirectTo: 'produtos.html',
+        ...initialAccess,
       },
     };
   }
@@ -915,13 +916,7 @@ export class AuthService {
         );
       }
     }
-    const billingState = this.billingEntitlement
-      ? await this.billingEntitlement.forUser(user)
-      : { allowed: true, reason: 'BILLING_SERVICE_UNAVAILABLE' };
-    const billingEnforced =
-      billingState.reason === 'OWNER_ACCESS_REVOKED' ||
-      billingState.reason === 'OWNER_ACCESS_PENDING' ||
-      process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() === 'true';
+    const initialAccess = await this.resolveInitialAccess(user);
     await this.usageService?.record({
       userId: user.id,
       tenantId: selectedBranch?.tenantId ?? user.tenantId,
@@ -941,18 +936,32 @@ export class AuthService {
         message: 'Login realizado com sucesso.',
         user,
         selectedBranch,
-        billingState: {
-          allowed: billingState.allowed || !billingEnforced,
-          reason: billingState.reason,
-          enforcementEnabled: billingEnforced,
-        },
-        redirectTo: canAccessDev(user)
-          ? 'dev.html'
-          : billingState.allowed || !billingEnforced
-            ? 'produtos.html'
-            : 'perfil.html',
+        ...initialAccess,
       },
     };
+  }
+
+  private async resolveInitialAccess(user: AuthenticatedUser) {
+    const access = this.billingEntitlement
+      ? await this.billingEntitlement.forUser(user, new Date(), user.branchId ?? undefined)
+      : { allowed: true, reason: 'BILLING_SERVICE_UNAVAILABLE' };
+    // forUser already applies rollout, special plans and administrative revocation.
+    const billingState = {
+      allowed: access.allowed,
+      reason: access.reason,
+      enforcementEnabled:
+        access.reason === 'OWNER_ACCESS_REVOKED' ||
+        access.reason === 'OWNER_ACCESS_PENDING' ||
+        process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() === 'true',
+    };
+    const redirectTo = canAccessDev(user)
+      ? 'dev.html'
+      : !billingState.allowed
+        ? 'perfil.html'
+        : user.role === Role.Admin || user.role === Role.Vendedor
+          ? 'caixa.html'
+          : 'produtos.html';
+    return { billingState, redirectTo };
   }
 
   async getProfile(user: AuthenticatedUser | undefined) {
@@ -997,13 +1006,7 @@ export class AuthService {
 
     const profileUser = formattedUser;
     const selectedBranch = this.resolveSelectedBranchFromUser(profileUser);
-    const billingState = this.billingEntitlement
-      ? await this.billingEntitlement.forUser(profileUser)
-      : { allowed: true, reason: 'BILLING_SERVICE_UNAVAILABLE' };
-    const billingEnforced =
-      billingState.reason === 'OWNER_ACCESS_REVOKED' ||
-      billingState.reason === 'OWNER_ACCESS_PENDING' ||
-      process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() === 'true';
+    const { billingState } = await this.resolveInitialAccess(profileUser);
     await this.usageService?.record({
       userId: profileUser.id,
       tenantId: selectedBranch?.tenantId ?? profileUser.tenantId,
@@ -1021,16 +1024,13 @@ export class AuthService {
       ok: true,
       user: profileUser,
       selectedBranch,
-      billingState: {
-        allowed: billingState.allowed || !billingEnforced,
-        reason: billingState.reason,
-        enforcementEnabled: billingEnforced,
-      },
+      billingState,
     };
   }
 
   async issueSessionForProfile(profileId: string) {
-    return this.issueLocalSessionForProfile(profileId, 'google');
+    const session = await this.issueLocalSessionForProfile(profileId, 'google');
+    return { ...session, ...(await this.resolveInitialAccess(session.user)) };
   }
 
   async issueLocalSessionForProfile(

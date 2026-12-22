@@ -23,6 +23,21 @@ describe('frontend auth pages', () => {
     expect(html).not.toContain('agora selecione' + ' a sua filial');
   });
 
+  it('abre Caixa na visualização de ambos os sistemas sem mudar o modo', () => {
+    const html = publicFile('index.html');
+    expect(html).toContain('caixa.html?systemType=padrao&mode=preview');
+    expect(html).toContain('caixa.html?systemType=petshop&mode=preview');
+    expect(html).toContain("persistPreviewContext('padrao')");
+    expect(html).toContain("persistPreviewContext('petshop')");
+    expect(html.match(/data\.redirectTo \|\| 'perfil\.html'/g)).toHaveLength(2);
+    expect(html).toContain('perfil.html?promotionCheckout=1');
+    expect(html).toContain('perfil.html?promotion=reservation-failed');
+    const caixa = readFileSync(join(__dirname, '..', 'public', 'Js', 'caixa.js'), 'utf8');
+    expect(caixa).toContain('window.isNextStockDemoMode?.()');
+    expect(caixa).toContain('els.barcodeInput.disabled = true');
+    expect(caixa).toContain('els.searchInput.disabled = true');
+  });
+
   it('dev.html abre sistema em production sem definir preview', () => {
     const html = publicFile('dev.html');
 

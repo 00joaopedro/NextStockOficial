@@ -133,6 +133,9 @@
   }
 
   async function api(path, options) {
+    if (window.isNextStockDemoMode?.()) {
+      throw new Error("Modo visualizacao: consulta real indisponivel.");
+    }
     const response = await fetch(path, {
       credentials: "include",
       ...options,
@@ -195,6 +198,7 @@
       els.pay,
       els.confirmPayment,
       els.cancelSale,
+      els.closeCash,
       els.discount,
       els.barcodeInput,
       els.searchInput,
@@ -1078,6 +1082,9 @@
     if (window.isNextStockDemoMode?.()) {
       state.preview = true;
       renderCart();
+      setBusy(false);
+      els.barcodeInput.disabled = true;
+      els.searchInput.disabled = true;
       setStatus("Modo visualizacao", " Navegacao demonstrativa; operacoes bloqueadas.");
       toast("Modo visualizacao: nenhuma operacao sera enviada ao backend.", "info");
       return;

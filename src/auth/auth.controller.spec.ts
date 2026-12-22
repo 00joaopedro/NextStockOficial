@@ -48,7 +48,7 @@ describe('AuthController', () => {
       accessToken: 'token',
       payload: {
         message: 'Login realizado com sucesso.',
-        redirectTo: 'produtos.html',
+        redirectTo: 'caixa.html',
       },
     });
 
@@ -75,7 +75,7 @@ describe('AuthController', () => {
       accessToken: 'token',
       payload: {
         message: 'Cadastro realizado com sucesso.',
-        redirectTo: 'produtos.html',
+        redirectTo: 'caixa.html',
       },
     });
 
@@ -528,7 +528,7 @@ describe('AuthController', () => {
         kind: 'session',
         accessToken: 'a.b.c',
         user: { id: 'profile-1' },
-        redirectTo: '/produtos.html',
+        redirectTo: '/caixa.html',
       }),
     };
     const controller = new AuthController(
@@ -544,7 +544,7 @@ describe('AuthController', () => {
       res,
     );
     expect(res.code).toHaveBeenCalledWith(302);
-    expect(res.header).toHaveBeenCalledWith('Location', '/produtos.html');
+    expect(res.header).toHaveBeenCalledWith('Location', '/caixa.html');
     expect(res.send).toHaveBeenCalledTimes(1);
     expect(res.setCookie).toHaveBeenCalledWith(
       'jwt',

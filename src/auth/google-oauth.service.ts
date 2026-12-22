@@ -84,7 +84,7 @@ export class GoogleOAuthService {
         purpose,
         userProfileId: profileId,
         sessionId,
-        redirectTo: '/produtos.html',
+        redirectTo: '/perfil.html',
         expiresAt: new Date(Date.now() + TTL),
       },
     });
@@ -449,7 +449,7 @@ export class GoogleOAuthService {
       kind: 'session',
       accessToken: session.accessToken,
       user: session.user,
-      redirectTo: intent.redirectTo,
+      redirectTo: `/${session.redirectTo}`,
     };
   }
 }

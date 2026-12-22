@@ -33,9 +33,7 @@ function browser(search: string, entries: Record<string, string> = {}) {
     querySelectorAll: () => [],
     documentElement: { dataset: {} },
   };
-  const pathname = search.includes('petshop')
-    ? '/agendaPet.html'
-    : '/produtos.html';
+  const pathname = '/caixa.html';
   const location = {
     search,
     pathname,
@@ -118,7 +116,7 @@ describe('Public preview navigation', () => {
       '/api/billing/subscription',
     ]);
     expect(storage.get('nextstockSelectedSystemType')).toBe('petshop');
-    expect(location.href).toBe('/produtos.html');
+    expect(location.href).toBe('/caixa.html');
   });
 
   it('still renews and redirects an expired authenticated session', async () => {
