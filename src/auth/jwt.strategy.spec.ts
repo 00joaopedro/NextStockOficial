@@ -2,7 +2,7 @@ jest.mock('jwks-rsa', () => ({
   passportJwtSecret: jest.fn(() => jest.fn()),
 }));
 
-import { EmployeeStatus, Role, SystemMode, SystemType } from '@prisma/client';
+import { EmployeeRole, EmployeeStatus, Role, SystemMode, SystemType } from '@prisma/client';
 import { cookieExtractor, decodeJwtHeader, JwtStrategy } from './jwt.strategy';
 
 describe('JwtStrategy', () => {
@@ -89,6 +89,20 @@ describe('JwtStrategy', () => {
       branchId: branch.id,
       systemType: SystemType.padrao,
     });
+  });
+
+  it.each([
+    ['sem funcionário', null, false],
+    ['funcionário válido', { tenantId: tenant.id, branchId: branch.id, employeeRole: EmployeeRole.funcionario, status: EmployeeStatus.active, deletedAt: null, dismissalDate: null }, true],
+    ['estoque em outra filial', { tenantId: tenant.id, branchId: 'foreign', employeeRole: EmployeeRole.estoque, status: EmployeeStatus.active, deletedAt: null, dismissalDate: null }, false],
+  ] as const)('JWT de Comprador: %s', async (_name, employee, allowed) => {
+    const buyer = { ...profile, role: Role.Comprador, employee,
+      memberships: [{ ...profile.memberships[0], role: Role.Comprador }] };
+    const prisma = { userProfile: { findFirst: jest.fn().mockResolvedValue(buyer) } };
+    const strategy = new JwtStrategy(prisma as any, createDevWorkspaces());
+    const validation = strategy.validate({ sub: profile.supabaseUserId });
+    if (allowed) await expect(validation).resolves.toMatchObject({ role: Role.Comprador, branchId: branch.id });
+    else await expect(validation).rejects.toMatchObject({ status: 401 });
   });
 
   it('aceita JWT local pelo profile.id mesmo quando supabaseUserId difere', async () => {

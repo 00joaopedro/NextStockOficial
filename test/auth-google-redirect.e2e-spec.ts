@@ -70,14 +70,14 @@ describe('Google OAuth HTTP redirects (Fastify)', () => {
       kind: 'session',
       accessToken: 'a.b.c',
       user: { id: 'profile-1' },
-      redirectTo: '/produtos.html',
+      redirectTo: '/caixa.html',
     });
     const response = await httpApp().inject({
       method: 'GET',
       url: '/api/auth/google/callback?code=fixture-code&state=fixture-state',
     });
     expect(response.statusCode).toBe(302);
-    expect(response.headers.location).toBe('/produtos.html');
+    expect(response.headers.location).toBe('/caixa.html');
     expect(response.headers['set-cookie']).toBeDefined();
   });
 

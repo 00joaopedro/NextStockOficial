@@ -78,6 +78,8 @@
           event.altKey
         ) return;
         event.preventDefault();
+        // Remove stale public preview and prior tenant state before OAuth.
+        clearRuntimeContext();
         window.location.assign('/api/auth/google/start');
       });
       fetch(`${API}/auth/capabilities`, { credentials: 'same-origin' })
@@ -401,7 +403,7 @@
           return;
         }
         setStatus('Cadastro realizado com sucesso.');
-        window.location.href = data.redirectTo || 'produtos.html';
+        window.location.href = data.redirectTo || 'perfil.html';
       } catch (error) {
         const diagnostic = error.requestId ? '\nReferência para suporte: ' + error.requestId : '';
         const recoveryHint = error.status >= 500 ? '\nSe sua conta já tiver sido criada, tente entrar com o mesmo e-mail antes de repetir o cadastro.' : '';
@@ -436,7 +438,7 @@
           return;
         }
         setStatus('Login realizado com sucesso.');
-        window.location.href = data.redirectTo || 'produtos.html';
+        window.location.href = data.redirectTo || 'perfil.html';
       } catch (error) {
         setStatus('Erro no login:\n\n' + error.message, true);
       }

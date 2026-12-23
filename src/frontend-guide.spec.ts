@@ -85,12 +85,83 @@ describe('Guia do NextStock', () => {
     ['vacinas animal', 'Cadastrar ou editar um animal'],
     ['nota fiscal SEFAZ', 'Preparar e emitir uma NF-e'],
     ['migracao CSV', 'Consultar a tela de migração'],
+    ['login pagina inicial caixa', 'Entrar ou criar uma conta'],
+    ['visualizacao pet shop caixa', 'Explorar o sistema sem alterar dados'],
+    [
+      'contratacao promocional pendente',
+      'Escolher sistema e verificar uma promoção',
+    ],
+    [
+      'permissoes cargo gerente caixa estoque',
+      'Entender os cargos e permissões da equipe',
+    ],
+    ['comprador loja publica login', 'Comprar na loja pública'],
+    [
+      'por que fui direcionado para o Perfil?',
+      'Por que só consigo acessar o Perfil?',
+    ],
+    ['meu teste acabou', 'Por que só consigo acessar o Perfil?'],
+    ['assinatura vencida funcionario', 'Por que só consigo acessar o Perfil?'],
+    ['mais de cinco animais', 'Consultar todos os animais de um cliente'],
+    ['excluir animal lista agenda', 'Remover um registro do Pet Shop'],
   ])('encontra instruções para %s', (query, title) => {
     expect(
       makeGuide()
         .search(query)
         .some((text) => text.includes(title)),
     ).toBe(true);
+  });
+
+  it('distingue o contratante, a equipe interna e o consumidor público', () => {
+    const guide = makeGuide();
+    const login = guide
+      .search('login pagina inicial caixa')
+      .find((text) => text.includes('Entrar ou criar uma conta'))!;
+    expect(login).toContain(
+      'Quem contrata o NextStock é o administrador da própria empresa',
+    );
+    expect(login).toContain('Funcionário e Estoque iniciam em Produtos');
+    const publicShop = guide
+      .search('comprador loja publica login')
+      .find((text) => text.includes('Comprar na loja pública'))!;
+    expect(publicShop).toContain('não precisa criar conta interna');
+    expect(publicShop).toContain('não acessa o login interno');
+    const roles = guide
+      .search('permissoes cargo gerente caixa estoque')
+      .find((text) =>
+        text.includes('Entender os cargos e permissões da equipe'),
+      )!;
+    expect(roles).toContain('Gerente e Caixa:');
+    expect(roles).toContain('Funcionário e Estoque:');
+    expect(roles).toContain('não operam o Caixa');
+  });
+
+  it('orienta sobre bloqueio da empresa sem autorizar funcionários a contratar', () => {
+    const answer = makeGuide()
+      .search('assinatura vencida funcionario')
+      .find((text) => text.includes('Por que só consigo acessar o Perfil?'))!;
+    expect(answer).toContain(
+      'tanto administradores quanto funcionários serão direcionados ao Perfil',
+    );
+    expect(answer).toContain(
+      'Funcionários podem consultar a situação, mas não contratar ou regularizar a assinatura',
+    );
+  });
+
+  it('mantém a navegação por categorias e os artigos expansíveis sem abrir automaticamente', () => {
+    const guide = makeGuide();
+    expect(guide.sections).toHaveLength(7);
+    const ids = Array.from(
+      html.matchAll(/<section class="guide-section" id="([^"]+)"/g),
+      (match) => match[1],
+    );
+    const topics = html.match(
+      /<nav class="guide-topics"[^>]*>(.*?)<\/nav>/,
+    )![1];
+    expect(
+      Array.from(topics.matchAll(/href="#([^"]+)"/g), (match) => match[1]),
+    ).toEqual(ids);
+    expect(html).not.toMatch(/<details[^>]*\sopen(?:\s|=|>)/);
   });
 
   it('explica ausência de resultados e volta aos assuntos ao limpar', () => {

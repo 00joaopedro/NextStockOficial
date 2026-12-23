@@ -1,5 +1,5 @@
 import { Role } from '@prisma/client';
-import { IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import { LOCAL_PASSWORD_MAX_LENGTH, LOCAL_PASSWORD_MIN_LENGTH } from '../../auth/local-password';
 
 export class CreateTenantUserDto {
@@ -17,7 +17,6 @@ export class CreateTenantUserDto {
   @MaxLength(LOCAL_PASSWORD_MAX_LENGTH)
   password!: string;
 
-  @IsOptional()
-  @IsIn([Role.Admin, Role.Vendedor, Role.Comprador])
-  role?: Role;
+  @IsIn([Role.Admin, Role.Vendedor])
+  role!: Role;
 }

@@ -117,6 +117,23 @@ describe('RC-009 recoverable user provisioning on PostgreSQL', () => {
     90_000,
   );
 
+  it('rejects a standalone buyer before provisioning credentials', async () => {
+    const f = await fixture();
+    const auth = new FakeUserAuthAdapter();
+    const users = service(a, f, auth);
+    const email = `${randomUUID()}@example.com`;
+    for (const role of [Role.Comprador, undefined]) {
+      await expect(
+        users.create(
+          { id: f.actor.id } as any,
+          { email, name: 'Buyer', password: 'secret-a', role },
+          f.branch.id,
+        ),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    expect(auth.createCalls).toBe(0);
+  });
+
   it('rejects a divergent payload with HTTP-compatible conflict and no second Auth call', async () => {
     const f = await fixture();
     const auth = new FakeUserAuthAdapter();
@@ -124,13 +141,18 @@ describe('RC-009 recoverable user provisioning on PostgreSQL', () => {
     const email = `${randomUUID()}@example.com`;
     await users.create(
       { id: f.actor.id } as any,
-      { email, name: 'First', password: 'secret-a' },
+      { email, name: 'First', password: 'secret-a', role: Role.Vendedor },
       f.branch.id,
     );
     await expect(
       users.create(
         { id: f.actor.id } as any,
-        { email, name: 'Different', password: 'secret-b' },
+        {
+          email,
+          name: 'Different',
+          password: 'secret-b',
+          role: Role.Vendedor,
+        },
         f.branch.id,
       ),
     ).rejects.toMatchObject({ status: 409 });

@@ -112,6 +112,7 @@ describe('GoogleOAuthService', () => {
       issueSessionForProfile: jest.fn().mockResolvedValue({
         accessToken: 'fixture-access-token',
         user: { id: 'profile-1', tenantId: 'tenant-1' },
+        redirectTo: 'caixa.html',
       }),
     } as any;
     const auditOutbox = {
@@ -167,7 +168,7 @@ describe('GoogleOAuthService', () => {
       const result = await service.callback('fixture-code', 'fixture-state');
       expect(result).toMatchObject({
         kind: 'session',
-        redirectTo: '/produtos.html',
+        redirectTo: '/caixa.html',
       });
       expect(tx.authIdentity.create).toHaveBeenCalledWith(
         expect.objectContaining({

@@ -4,7 +4,7 @@ O backend e a fonte da verdade. A sidebar apenas oculta opcoes sem autorizacao.
 Nao existem capabilities nesta fase.
 
 `EmployeeRole` mapeia: `admin -> Admin`, `gerente/caixa -> Vendedor` e
-`funcionario/estoque -> Comprador`.
+`funcionario/estoque -> Comprador` (RBAC legado exclusivamente interno, exige funcionário ativo na empresa e filial correspondentes). Clientes da loja pública não têm acesso ao login, perfil ou APIs privadas; compram sem conta interna. A API genérica de usuários não cria nem atribui `Comprador`; use o cadastro de funcionários para as funções Funcionário e Estoque.
 
 | Modulo                      | Admin                             | Vendedor                            | Comprador                 | Dev SuperAdmin               |
 | --------------------------- | --------------------------------- | ----------------------------------- | ------------------------- | ---------------------------- |

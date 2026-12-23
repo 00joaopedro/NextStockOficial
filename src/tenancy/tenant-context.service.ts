@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Role, SystemMode, SystemType } from '@prisma/client';
 import { canAccessDev } from '../auth/super-admin.util';
+import { isInternalMembership } from '../auth/internal-membership.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { DevWorkspaceService } from './dev-workspace.service';
 import {
@@ -184,6 +185,22 @@ export class TenantContextService {
         liveMembership.branch.tenantId !== tenantId)
     ) {
       throw new ForbiddenException('Membership ou filial nao esta mais ativa.');
+    }
+
+    if (!devAccess && liveMembership?.role === Role.Comprador) {
+      const employee = await readOnceInProductRequest(
+        this, user, JSON.stringify(['internalEmployee', user.id]),
+        () => this.prisma.employee.findUnique({
+          where: { profileId: user.id },
+          select: {
+            tenantId: true, branchId: true, employeeRole: true,
+            status: true, deletedAt: true, dismissalDate: true,
+          },
+        }),
+      );
+      if (!isInternalMembership(liveMembership, employee)) {
+        throw new ForbiddenException('Comprador público não possui acesso interno.');
+      }
     }
 
     const tenant =

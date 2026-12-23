@@ -4,10 +4,11 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import * as jwksRsa from 'jwks-rsa';
 import type { Request } from '../common/http-types';
-import { EmployeeStatus, Prisma, Role } from '@prisma/client';
+import { EmployeeRole, EmployeeStatus, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { toTenantSummary } from '../tenancy/tenant.utils';
 import { canAccessDev, isSuperAdmin } from './super-admin.util';
+import { isInternalMembership } from './internal-membership.util';
 import { DevWorkspaceService } from '../tenancy/dev-workspace.service';
 import { Optional } from '@nestjs/common';
 import { SessionsService } from '../sessions/sessions.service';
@@ -58,6 +59,14 @@ type JwtProfile = {
       isActive: boolean;
     } | null;
   }>;
+  employee?: {
+    tenantId: string;
+    branchId: string;
+    employeeRole: EmployeeRole;
+    status: EmployeeStatus;
+    deletedAt: Date | null;
+    dismissalDate: Date | null;
+  } | null;
   localCredential?: {
     credentialVersion: number;
     status: string;
@@ -90,11 +99,11 @@ function sanitizeMessage(value?: string | null) {
 function chooseMembership(
   profile: Pick<
     JwtProfile,
-    'memberships' | 'primaryTenantId' | 'tenantId' | 'systemType'
+    'memberships' | 'primaryTenantId' | 'tenantId' | 'systemType' | 'employee'
   >,
 ) {
   const memberships = profile.memberships.filter(
-    (membership) => membership.branch?.isActive === true,
+    (membership) => membership.branch?.isActive === true && isInternalMembership(membership, profile.employee),
   );
 
   return (
@@ -271,6 +280,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       primaryTenantId: true,
       employee: {
         select: {
+          tenantId: true,
+          branchId: true,
+          employeeRole: true,
           status: true,
           dismissalDate: true,
           deletedAt: true,
@@ -449,7 +461,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           isDevWorkspace: true,
         }))
       : profile.memberships
-          .filter((item) => item.branch?.isActive === true)
+          .filter((item) => item.branch?.isActive === true && isInternalMembership(item, profile.employee))
           .map((item) => ({
             id: item.branch!.id,
             name: item.branch!.name,

@@ -32,6 +32,7 @@ import {
 } from '../tenancy/tenant.utils';
 import { UsageService } from '../usage/usage.service';
 import { canAccessDev, isSuperAdmin } from './super-admin.util';
+import { isInternalMembership } from './internal-membership.util';
 import { DevWorkspaceService } from '../tenancy/dev-workspace.service';
 import { BillingEntitlementService } from '../billing/billing-entitlement.service';
 import { SubscriptionsService } from '../billing/subscriptions.service';
@@ -598,6 +599,7 @@ export class AuthService {
       dbWriteCount: 1,
     });
 
+    const initialAccess = await this.resolveInitialAccess(user);
     return {
       accessToken,
       refreshToken: authSession.refreshToken,
@@ -610,7 +612,7 @@ export class AuthService {
           systemType: result.tenant.systemType,
         },
         selectedBranch,
-        redirectTo: 'produtos.html',
+        ...initialAccess,
       },
     };
   }
@@ -915,13 +917,7 @@ export class AuthService {
         );
       }
     }
-    const billingState = this.billingEntitlement
-      ? await this.billingEntitlement.forUser(user)
-      : { allowed: true, reason: 'BILLING_SERVICE_UNAVAILABLE' };
-    const billingEnforced =
-      billingState.reason === 'OWNER_ACCESS_REVOKED' ||
-      billingState.reason === 'OWNER_ACCESS_PENDING' ||
-      process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() === 'true';
+    const initialAccess = await this.resolveInitialAccess(user);
     await this.usageService?.record({
       userId: user.id,
       tenantId: selectedBranch?.tenantId ?? user.tenantId,
@@ -941,18 +937,32 @@ export class AuthService {
         message: 'Login realizado com sucesso.',
         user,
         selectedBranch,
-        billingState: {
-          allowed: billingState.allowed || !billingEnforced,
-          reason: billingState.reason,
-          enforcementEnabled: billingEnforced,
-        },
-        redirectTo: canAccessDev(user)
-          ? 'dev.html'
-          : billingState.allowed || !billingEnforced
-            ? 'produtos.html'
-            : 'perfil.html',
+        ...initialAccess,
       },
     };
+  }
+
+  private async resolveInitialAccess(user: AuthenticatedUser) {
+    const access = this.billingEntitlement
+      ? await this.billingEntitlement.forUser(user, new Date(), user.branchId ?? undefined)
+      : { allowed: true, reason: 'BILLING_SERVICE_UNAVAILABLE' };
+    // forUser already applies rollout, special plans and administrative revocation.
+    const billingState = {
+      allowed: access.allowed,
+      reason: access.reason,
+      enforcementEnabled:
+        access.reason === 'OWNER_ACCESS_REVOKED' ||
+        access.reason === 'OWNER_ACCESS_PENDING' ||
+        process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() === 'true',
+    };
+    const redirectTo = canAccessDev(user)
+      ? 'dev.html'
+      : !billingState.allowed
+        ? 'perfil.html'
+        : user.role === Role.Admin || user.role === Role.Vendedor
+          ? 'caixa.html'
+          : 'produtos.html';
+    return { billingState, redirectTo };
   }
 
   async getProfile(user: AuthenticatedUser | undefined) {
@@ -997,13 +1007,7 @@ export class AuthService {
 
     const profileUser = formattedUser;
     const selectedBranch = this.resolveSelectedBranchFromUser(profileUser);
-    const billingState = this.billingEntitlement
-      ? await this.billingEntitlement.forUser(profileUser)
-      : { allowed: true, reason: 'BILLING_SERVICE_UNAVAILABLE' };
-    const billingEnforced =
-      billingState.reason === 'OWNER_ACCESS_REVOKED' ||
-      billingState.reason === 'OWNER_ACCESS_PENDING' ||
-      process.env.BILLING_ENFORCEMENT_ENABLED?.toLowerCase() === 'true';
+    const { billingState } = await this.resolveInitialAccess(profileUser);
     await this.usageService?.record({
       userId: profileUser.id,
       tenantId: selectedBranch?.tenantId ?? profileUser.tenantId,
@@ -1021,16 +1025,13 @@ export class AuthService {
       ok: true,
       user: profileUser,
       selectedBranch,
-      billingState: {
-        allowed: billingState.allowed || !billingEnforced,
-        reason: billingState.reason,
-        enforcementEnabled: billingEnforced,
-      },
+      billingState,
     };
   }
 
   async issueSessionForProfile(profileId: string) {
-    return this.issueLocalSessionForProfile(profileId, 'google');
+    const session = await this.issueLocalSessionForProfile(profileId, 'google');
+    return { ...session, ...(await this.resolveInitialAccess(session.user)) };
   }
 
   async issueLocalSessionForProfile(
@@ -1159,6 +1160,9 @@ export class AuthService {
     }
     const membership = this.chooseMembership(profile);
     if (!membership) {
+      if (profile.memberships.some(item => item.role === Role.Comprador && item.branch?.isActive)) {
+        throw new ForbiddenException('Acesso interno restrito a funcionários autorizados.');
+      }
       throw new ConflictException('Usuario sem empresa/filial vinculada.');
     }
     if (!membership.branchId || !membership.branch?.isActive) {
@@ -1435,6 +1439,9 @@ export class AuthService {
         createdAt: true,
         employee: {
           select: {
+            tenantId: true,
+            branchId: true,
+            employeeRole: true,
             status: true,
             dismissalDate: true,
             deletedAt: true,
@@ -1481,11 +1488,11 @@ export class AuthService {
   private chooseMembership(
     profile: Pick<
       AuthProfileRecord,
-      'memberships' | 'primaryTenantId' | 'tenantId' | 'systemType'
+      'memberships' | 'primaryTenantId' | 'tenantId' | 'systemType' | 'employee'
     >,
   ): AuthMembershipRecord | undefined {
     const memberships = profile.memberships.filter(
-      (membership) => membership.branch?.isActive === true,
+      (membership) => membership.branch?.isActive === true && isInternalMembership(membership, profile.employee),
     );
 
     return (
@@ -1546,7 +1553,7 @@ export class AuthService {
     const hasDevAccess = canAccessDev(profile);
     const membership = this.chooseMembership(profile);
     const branches = profile.memberships
-      .filter((item) => item.branch?.isActive === true)
+      .filter((item) => item.branch?.isActive === true && isInternalMembership(item, profile.employee))
       .map((item) => ({
         id: item.branch!.id,
         name: item.branch!.name,
@@ -1585,6 +1592,9 @@ export class AuthService {
     const membership = this.chooseMembership(profile);
 
     if (!membership) {
+      if (profile.memberships.some(item => item.role === Role.Comprador && item.branch?.isActive)) {
+        throw new ForbiddenException('Acesso interno restrito a funcionários autorizados.');
+      }
       this.logger.warn(
         `LOGIN_MEMBERSHIP_MISSING profile=${profile.id.slice(0, 8)} tenant=${profile.primaryTenantId ?? profile.tenantId ?? 'none'}`,
       );

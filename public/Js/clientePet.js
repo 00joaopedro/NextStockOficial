@@ -584,11 +584,35 @@
         <div class="client-card-sub">Telefone: ${escapeHtml(cliente.telefone || 'Nao informado')}</div>
       `;
       div.addEventListener('click', () => {
-        if (mutationInFlight || cliente.id === selectedClient?.id) return;
+        if (mutationInFlight) return;
+        if (cliente.id === selectedClient?.id) {
+          if (cliente.petsNeedRefresh) loadClientPets(cliente).catch(error => showAlertPopup('Erro', error.message));
+          return;
+        }
         confirmDiscardClientChanges(() => selectClient(cliente.id));
       });
       clientesList.appendChild(div);
     });
+  }
+
+  // The customer list contains only a summary (up to five pets). Load the
+  // complete collection only for the selected customer, using the scoped API.
+  async function loadClientPets(cliente) {
+    const request = {};
+    cliente.petListRequest = request;
+    cliente.petsNeedRefresh = true;
+    try {
+      const response = await apiFetch(`/api/pet-clients/${cliente.id}/pets`, { cache: 'no-store' });
+      if (cliente.petListRequest !== request || getSelectedClient() !== cliente) return;
+      if (!Array.isArray(response.pets)) throw new Error('Lista de animais indisponível.');
+      cliente.animais = response.pets.map(normalizePet);
+      cliente.petsNeedRefresh = false;
+      if (!cliente.animais.some(item => item.id === selectedPetId)) selectedPetId = null;
+      renderPets();
+      fillAnimalSelect();
+    } catch (error) {
+      if (cliente.petListRequest === request && getSelectedClient() === cliente) throw error;
+    }
   }
 
   async function selectClient(clientId, shouldLoadAppointments = true, createNew = false) {
@@ -604,7 +628,11 @@
     setWriteControls();
     if (selectedClient && shouldLoadAppointments) {
       try {
-        await loadAgendamentos();
+        const cliente = selectedClient;
+        await Promise.all([
+          loadAgendamentos(),
+          ...(cliente.animais.length >= 5 || cliente.petsNeedRefresh ? [loadClientPets(cliente)] : []),
+        ]);
       } catch (error) {
         showAlertPopup('Erro', error.message);
       }
@@ -689,6 +717,7 @@
         body: JSON.stringify(payload),
       });
       invalidateClientList();
+      cliente.petListRequest = null;
       const saved = normalizeClient(response.client);
       saved.agendamentos = cliente.agendamentos;
       Object.assign(cliente, saved);
@@ -870,6 +899,7 @@
 
   function fillAnimalSelect() {
     const cliente = getSelectedClient();
+    const previous = agAnimal.value;
     agAnimal.innerHTML = '<option value="">Selecione o animal</option>';
     if (!cliente) return;
     cliente.animais.forEach((animal) => {
@@ -878,6 +908,7 @@
       option.textContent = animal.nome || 'Sem nome';
       agAnimal.appendChild(option);
     });
+    if (cliente.animais.some(animal => animal.id === previous)) agAnimal.value = previous;
   }
 
   function openAgendamentoModal(mode) {
@@ -1132,6 +1163,7 @@
   function updateAnimalInClient(clientId, pet) {
     const cliente = findClient(clientId);
     if (!cliente) return;
+    cliente.petListRequest = null; // An older GET must not overwrite a persisted mutation.
     const animal = normalizePet(pet);
     const index = cliente.animais.findIndex(item => item.id === animal.id);
     if (index < 0) cliente.animais.unshift(animal);
@@ -1229,12 +1261,19 @@
       success: 'Animal apagado com sucesso.',
       busyLabel: 'Apagando...',
     }, async () => {
+      if (getSelectedClient() !== cliente) throw new Error('Selecione o cliente novamente.');
       await apiFetch(`/api/pets/${pet.id}`, { method: 'DELETE' });
+      cliente.petListRequest = null;
       selectedPetId = null;
       cliente.animais = cliente.animais.filter(item => item.id !== pet.id);
       renderPets();
       fillAnimalSelect();
-      await loadAgendamentos();
+      try {
+        await Promise.all([loadClientPets(cliente), loadAgendamentos()]);
+      } catch {
+        // Deletion already succeeded; do not imply it can be safely repeated.
+        throw new Error('Animal apagado. Não foi possível atualizar a lista/agenda. Selecione novamente o cliente ou recarregue a página para consultar.');
+      }
     }));
   }
 

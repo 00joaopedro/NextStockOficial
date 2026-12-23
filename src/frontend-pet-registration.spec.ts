@@ -12,9 +12,9 @@ const clientCode =
     source.indexOf('  function renderClientes('),
   ) +
   source.slice(
-    source.indexOf('  async function selectClient('),
+    source.indexOf('  async function loadClientPets('),
     source.indexOf('  function renderAgendamentos('),
-  );
+  ) + source.slice(source.indexOf('  function deleteSelectedPet('), source.indexOf('  function updateSelectedPet('));
 
 function clientContext() {
   const newClient = { id: 'new-client', name: 'Novo', phone: '123', pets: [] };
@@ -69,7 +69,7 @@ function clientContext() {
   };
   runInNewContext(
     clientCode +
-      '\nthis.save = saveClientProfile; this.load = loadClientes; this.select = selectClient; this.start = startNewClient;',
+      '\nthis.save = saveClientProfile; this.load = loadClientes; this.select = selectClient; this.start = startNewClient; this.removePet = deleteSelectedPet;',
     ctx,
   );
   return ctx as typeof ctx & {
@@ -77,6 +77,7 @@ function clientContext() {
     load: () => Promise<void>;
     select: (id: string | null, appointments?: boolean) => Promise<void>;
     start: () => Promise<void>;
+    removePet: () => void;
   };
 }
 
@@ -347,4 +348,64 @@ it('keeps one mutation in flight and captures a single restricted diagnostic', a
   expect(ctx.diagnosticButton.hidden).toBe(false);
   expect(ctx.mutationInFlight).toBe(false);
   expect(ctx.pesquisaCliente.disabled).toBe(false);
+});
+
+it('loads all six animals of a selected customer and replenishes list and agenda selector after deletion', async () => {
+  const ctx = clientContext();
+  const all = Array.from({ length: 6 }, (_, i) => ({ id: `pet-${i}`, name: `Pet ${i}` }));
+  ctx.clientes[0].animais = all.slice(0, 5) as any;
+  ctx.apiFetch.mockImplementation(async (url: string, options?: { method?: string }) => {
+    if (url.startsWith('/api/agenda-pet?')) return { items: [] };
+    if (options?.method === 'DELETE') return { ok: true };
+    if (url.endsWith('/pets')) return { pets: all };
+    throw new Error('Unexpected request');
+  });
+  const renderedLists: string[][] = [];
+  const renderedSelectors: string[][] = [];
+  const visibleIds = () => ctx.selectedClient?.animais.map((pet: { id: string }) => pet.id) ?? [];
+  ctx.renderPets.mockImplementation(() => { renderedLists.push(visibleIds()); });
+  ctx.fillAnimalSelect.mockImplementation(() => { renderedSelectors.push(visibleIds()); });
+
+  await ctx.select('old-client');
+  expect(visibleIds()).toEqual(all.map(pet => pet.id));
+  expect(renderedLists.at(-1)).toEqual(all.map(pet => pet.id));
+  expect(renderedSelectors.at(-1)).toEqual(all.map(pet => pet.id));
+  expect(ctx.showAlertPopup).not.toHaveBeenCalled();
+  expect(ctx.apiFetch).toHaveBeenCalledWith('/api/pet-clients/old-client/pets', { cache: 'no-store' });
+  ctx.apiFetch.mockClear();
+  ctx.selectedPetId = 'pet-0';
+  ctx.apiFetch.mockImplementation(async (url: string, options?: { method?: string }) => {
+    if (options?.method === 'DELETE') return { ok: true };
+    if (url.endsWith('/pets')) return { pets: all.slice(1) };
+    return { items: [] };
+  });
+  ctx.removePet();
+  await ctx.showConfirmPopup.mock.calls[0][2]();
+  expect(visibleIds()).toEqual(all.slice(1).map(pet => pet.id));
+  expect(renderedLists.at(-1)).toEqual(all.slice(1).map(pet => pet.id));
+  expect(renderedSelectors.at(-1)).toEqual(all.slice(1).map(pet => pet.id));
+  expect(ctx.showAlertPopup).not.toHaveBeenCalled();
+  expect(ctx.apiFetch).toHaveBeenCalledWith('/api/pets/pet-0', { method: 'DELETE' });
+  expect(ctx.apiFetch).toHaveBeenCalledWith('/api/pet-clients/old-client/pets', { cache: 'no-store' });
+});
+
+it('ignores a stale pet list when the selected client changes', async () => {
+  const ctx = clientContext();
+  ctx.clientes[0].animais = Array.from({ length: 5 }, (_, i) => ({ id: `pet-${i}` })) as any;
+  let finish!: (value: unknown) => void;
+  ctx.apiFetch.mockImplementation((url: string) => url.endsWith('/pets')
+    ? new Promise(resolve => { finish = resolve; })
+    : Promise.resolve({ items: [] }));
+  const pending = ctx.select('old-client');
+  expect(ctx.apiFetch).toHaveBeenCalledWith('/api/pet-clients/old-client/pets', { cache: 'no-store' });
+  expect(finish).toEqual(expect.any(Function));
+  await ctx.start();
+  const before = ctx.fillAnimalSelect.mock.calls.length;
+  const petRenders = ctx.renderPets.mock.calls.length;
+  finish({ pets: [{ id: 'late' }] });
+  await pending;
+  expect(ctx.selectedClient).toBeNull();
+  expect(ctx.fillAnimalSelect).toHaveBeenCalledTimes(before);
+  expect(ctx.renderPets).toHaveBeenCalledTimes(petRenders);
+  expect(ctx.showAlertPopup).not.toHaveBeenCalled();
 });

@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { Prisma, Role, SystemMode, SystemType } from '@prisma/client';
+import { EmployeeRole, EmployeeStatus, Prisma, Role, SystemMode, SystemType } from '@prisma/client';
 import { AuthService } from './auth.service';
 import { AuthProviderError } from './auth-provider';
 
@@ -333,6 +333,7 @@ describe('AuthService', () => {
       tenantId: tenant.id,
       systemType: SystemType.padrao,
     });
+    expect(result.payload.redirectTo).toBe('caixa.html');
     expect(JSON.stringify(result.payload)).not.toContain('Senha123');
   });
 
@@ -564,13 +565,72 @@ describe('AuthService', () => {
       password: 'Senha123',
     });
     expect(result.payload).toMatchObject({
-      redirectTo: 'produtos.html',
+      redirectTo: 'caixa.html',
       selectedBranch: {
         id: branch.id,
         name: 'Matriz',
         tenantId: tenant.id,
         systemType: SystemType.padrao,
       },
+    });
+  });
+
+  it.each([
+    [Role.Admin, true, 'TRIAL_ACTIVE', 'caixa.html'],
+    [Role.Vendedor, true, 'SUBSCRIPTION_ACTIVE', 'caixa.html'],
+    [Role.Comprador, true, 'SPECIAL_PLAN', 'produtos.html'],
+    [Role.Admin, false, 'TRIAL_EXPIRED', 'perfil.html'],
+    [Role.Vendedor, false, 'PAST_DUE', 'perfil.html'],
+    [Role.Comprador, false, 'OWNER_ACCESS_REVOKED', 'perfil.html'],
+    [Role.Vendedor, true, 'ROLLOUT_ENFORCEMENT_DISABLED', 'caixa.html'],
+  ] as const)('login %s com acesso %s (%s) vai para %s', async (role, allowed, reason, redirectTo) => {
+    const prisma = createPrisma();
+    const member = { ...profile.memberships[0], role };
+    const employee = role === Role.Comprador ? { tenantId: tenant.id, branchId: branch.id, employeeRole: EmployeeRole.estoque, status: EmployeeStatus.active, deletedAt: null, dismissalDate: null } : null;
+    const account = { ...profile, role, employee, memberships: [member] };
+    prisma.userProfile.findFirst.mockResolvedValue(account);
+    const entitlement = { forUser: jest.fn().mockResolvedValue({ allowed, reason }) };
+    const service = new AuthService(
+      createSupabase(), prisma, createDevWorkspaces(),
+      undefined, undefined, undefined, entitlement as any,
+    );
+    const result = await service.login({ email: profile.email, password: 'Senha123' });
+    expect(result.payload).toMatchObject({ redirectTo, billingState: { allowed, reason } });
+    expect(entitlement.forUser).toHaveBeenCalledWith(
+      expect.objectContaining({ role, tenantId: tenant.id }),
+      expect.any(Date), branch.id,
+    );
+  });
+
+  it('recusa login de Comprador sem funcionário correspondente', async () => {
+    const prisma = createPrisma();
+    prisma.userProfile.findFirst.mockResolvedValue({
+      ...profile, role: Role.Comprador, employee: null,
+      memberships: [{ ...profile.memberships[0], role: Role.Comprador }],
+    });
+    const service = new AuthService(createSupabase(), prisma, createDevWorkspaces());
+    await expect(service.login({ email: profile.email, password: 'Senha123' })).rejects.toMatchObject({ status: 403 });
+    const google = new AuthService(createSupabase(), prisma, createDevWorkspaces(), undefined, undefined, undefined, undefined, { assertSigningConfigured: jest.fn() } as any);
+    await expect(google.assertGoogleLoginEligibility(profile.id)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it.each([
+    [Role.Admin, true, 'caixa.html'],
+    [Role.Comprador, true, 'produtos.html'],
+    [Role.Vendedor, false, 'perfil.html'],
+  ] as const)('aplica a mesma decisão na sessão Google de %s', async (role, allowed, redirectTo) => {
+    const entitlement = { forUser: jest.fn().mockResolvedValue({ allowed, reason: allowed ? 'TRIAL_ACTIVE' : 'TRIAL_EXPIRED' }) };
+    const service = new AuthService(
+      createSupabase(), createPrisma(), createDevWorkspaces(),
+      undefined, undefined, undefined, entitlement as any,
+    );
+    jest.spyOn(service, 'issueLocalSessionForProfile').mockResolvedValue({
+      accessToken: 'fixture-token',
+      user: { ...profile, role, branchId: branch.id },
+      selectedBranch: null,
+    } as any);
+    await expect(service.issueSessionForProfile(profile.id)).resolves.toMatchObject({
+      redirectTo, billingState: { allowed },
     });
   });
 

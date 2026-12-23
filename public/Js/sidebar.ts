@@ -727,9 +727,8 @@ async function fetchBilling(context: SystemContextResponse): Promise<SystemConte
   }
   if (billingResponse.ok) {
     const billing = await billingResponse.json();
-    context.billingAllowed =
-      billing?.enforcementEnabled !== true ||
-      billing?.entitlement?.allowed !== false;
+    // The server's effective entitlement includes rollout and owner revocation.
+    context.billingAllowed = billing?.entitlement?.allowed === true;
   }
   markSidebarPerformance('nextstock-sidebar-billing-ready');
   return context;

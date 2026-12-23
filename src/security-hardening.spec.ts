@@ -3,6 +3,7 @@ import { join } from 'path';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { CreateTenantUserDto } from './users/dto/create-tenant-user.dto';
+import { UpdateTenantUserRoleDto } from './users/dto/update-tenant-user-role.dto';
 import { UpdateCurrentTenantDto } from './tenants/dto/update-current-tenant.dto';
 
 const workspace = join(__dirname, '..');
@@ -23,6 +24,14 @@ describe('Security hardening regressions', () => {
     expect(errors.map((error) => error.property)).toEqual(
       expect.arrayContaining(['email', 'name', 'password', 'role', 'tenantId']),
     );
+  });
+
+  it('rejeita Comprador público ou papel omitido nos DTOs de usuário interno', async () => {
+    const input = { email: 'test@example.com', name: 'Teste', password: 'Senha123' };
+    for (const role of ['Comprador', undefined]) {
+      expect((await validate(plainToInstance(CreateTenantUserDto, { ...input, role }))).map(e => e.property)).toContain('role');
+    }
+    expect((await validate(plainToInstance(UpdateTenantUserRoleDto, { role: 'Comprador' }))).map(e => e.property)).toContain('role');
   });
 
   it('rejeita slug inseguro de tenant', async () => {
